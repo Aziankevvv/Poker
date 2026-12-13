@@ -1,5 +1,7 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
-local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='right', drive='left', smallBlind=5, bigBlind=10}
+local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
+-- Zweites Modem fuer das Netzwerk der Spielercomputer.
+local PLAYER_MODEM='bottom'
 -- Tischnummer 1 bis 4 -> Computer-ID des jeweiligen Spielercomputers.
 local PLAYER_COMPUTERS={6841,6842,6843,6844}
 local E=require('poker_engine')
@@ -9,8 +11,14 @@ local input=assert(peripheral.wrap(CFG.inputMonitor),'Eingabemonitor nicht gefun
 assert(peripheral.getType(CFG.tableMonitor)=='monitor' and peripheral.getType(CFG.inputMonitor)=='monitor','Zwei Monitore erforderlich')
 assert(CFG.tableMonitor~=CFG.inputMonitor,'Monitore muessen verschieden sein')
 assert(peripheral.getType(CFG.drive)=='drive','Diskettenlaufwerk nicht gefunden')
-assert(peripheral.getType(CFG.modem)=='modem','Modem nicht gefunden')
+local function isModem(name)
+  if peripheral.hasType then return peripheral.hasType(name,'modem') end
+  return peripheral.getType(name)=='modem'
+end
+assert(isModem(CFG.modem),'Bank-Modem nicht gefunden')
+assert(isModem(PLAYER_MODEM),'Spieler-Modem nicht gefunden')
 rednet.open(CFG.modem)
+if PLAYER_MODEM~=CFG.modem then rednet.open(PLAYER_MODEM) end
 tableMon.setTextScale(0.5); input.setTextScale(0.5)
 local tw,th=tableMon.getSize(); local iw,ih=input.getSize()
 assert(tw>=39 and th>=19,'Tischmonitor mindestens 39 x 19 Zeichen bei Textskalierung 0.5 erforderlich')
@@ -84,19 +92,20 @@ local g=state.game
 local screen={mode='idle',value='',notice='Diskette einlegen'}
 local function reset(notice) screen={mode='idle',value='',notice=notice or 'Diskette einlegen'} end
 local function text(x,y,s,fg,bg) D.text(input,x,y,s,fg or colors.white,bg or colors.black) end
-local function pinKeyLayout()
+local function keypadLayout()
   local step=ih>=16 and 2 or 1
   return math.floor((iw-19)/2)+1, math.max(4,math.floor((ih-(3*step+1))/2)+1), step
 end
 local function drawInput()
   D.clear(input,colors.black)
-  if screen.mode=='pin' then
-    text(2,1,'PIN EINGEBEN',colors.yellow)
+  if screen.mode=='pin' or screen.mode=='buyin' then
+    local title=screen.mode=='pin' and 'PIN EINGEBEN' or ('T'..screen.tableNumber..' BUY-IN')
+    text(2,1,title,colors.yellow)
     D.button(input,iw-5,1,6,'X',colors.red)
-    local masked=string.rep('*',#screen.value)
-    text(math.max(1,math.floor((iw-#masked)/2)+1),2,masked,colors.yellow)
+    local value=screen.mode=='pin' and string.rep('*',#screen.value) or screen.value
+    text(math.max(1,math.floor((iw-#value)/2)+1),2,value,colors.yellow)
     if screen.message then text(2,3,screen.message,colors.red) end
-    local x0,y0,step=pinKeyLayout()
+    local x0,y0,step=keypadLayout()
     local digits={'1','2','3','4','5','6','7','8','9','<','0','OK'}
     for i,v in ipairs(digits) do D.button(input,x0+((i-1)%3)*7,y0+math.floor((i-1)/3)*step,5,v,v=='OK' and colors.green or colors.gray) end
     return
@@ -120,13 +129,6 @@ local function drawInput()
     D.button(input,iw-7,1,7,'ABBR',colors.red)
     return
   end
-  local labels={buyin='Buy-in Tisch '..tostring(screen.tableNumber or '')}
-  text(2,3,labels[screen.mode] or 'Eingabe')
-  text(2,4,screen.mode=='pin' and string.rep('*',#screen.value) or screen.value,colors.yellow)
-  if screen.message then text(2,6,screen.message,colors.red) end
-  local labels2={'1','2','3','4','5','6','7','8','9','<','0','OK'}
-  for i,v in ipairs(labels2) do local x=2+((i-1)%3)*7; local y=ih-8+math.floor((i-1)/3)*2; D.button(input,x,y,5,v,v=='OK' and colors.green or colors.gray) end
-  D.button(input,iw-7,1,7,'ABBR',colors.red)
 end
 local function totalPot() local n=0 if g then for _,p in ipairs(g.players) do n=n+p.total end end return n end
 local function drawTable()
@@ -177,7 +179,7 @@ local function sendViews()
   end
 end
 local function redraw()
-  local desired=screen.mode=='pin' and pinScale or 0.5
+  local desired=(screen.mode=='pin' or screen.mode=='buyin') and pinScale or 0.5
   if inputScale~=desired then input.setTextScale(desired); inputScale=desired; iw,ih=input.getSize() end
   drawTable(); drawInput(); sendViews()
 end
@@ -237,9 +239,9 @@ local function confirm()
 end
 local function inputTouch(x,y)
   if screen.mode=='idle' then if y==ih-2 and x>=2 and x<=19 then startHand() end; return end
-  if screen.mode=='pin' then
+  if screen.mode=='pin' or screen.mode=='buyin' then
     if y==1 and x>=iw-5 then reset('Abgebrochen'); return end
-    local x0,y0,step=pinKeyLayout()
+    local x0,y0,step=keypadLayout()
     local row=(y-y0)/step; local col=math.floor((x-x0)/7)
     if row%1~=0 or row<0 or row>3 or col<0 or col>2 or (x-x0)%7>=5 then return end
     local keys={'1','2','3','4','5','6','7','8','9','<','0','OK'}; local k=keys[row*3+col+1]
@@ -258,11 +260,6 @@ local function inputTouch(x,y)
     end
     return
   end
-  local row=(y-(ih-8))/2
-  if row%1~=0 or row<0 or row>3 then return end
-  local col=math.floor((x-2)/7); if col<0 or col>2 or (x-2)%7>=5 then return end
-  local keys={'1','2','3','4','5','6','7','8','9','<','0','OK'}; local k=keys[row*3+col+1]
-  if k=='OK' then confirm() elseif k=='<' then screen.value=screen.value:sub(1,-2) elseif #screen.value<12 then screen.value=screen.value..k end
 end
 math.randomseed((os.epoch and os.epoch('utc') or os.time()*1000)+os.getComputerID())
 redraw()
