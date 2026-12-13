@@ -21,7 +21,7 @@ if answer=='JA' then
   if p.kind=='wit' then
     assert(#state.players<4,'Tisch voll; manuelle Klaerung erforderlich')
     for _,v in ipairs(state.players) do assert(v.account~=p.account and v.client~=p.client,'Konto oder Computer bereits belegt') end
-    state.players[#state.players+1]={account=p.account,client=p.client,stack=p.amount,name='S'..p.account}
+    state.players[#state.players+1]={account=p.account,client=p.client,stack=p.amount,name=p.name or 'S'..p.account}
   elseif p.kind=='dep' then
     assert(state.players[p.index] and state.players[p.index].account==p.account and state.players[p.index].stack==p.amount,'Spielerstand stimmt nicht; manuelle Klaerung erforderlich')
     if state.buttonIndex and p.index<=state.buttonIndex then state.buttonIndex=state.buttonIndex-1 end
