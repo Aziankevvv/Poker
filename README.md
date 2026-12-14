@@ -72,7 +72,7 @@ Erst eine laufende Hand beenden, das Ergebnis abwarten und die Programme stoppen
 wget run https://raw.githubusercontent.com/Aziankevvv/Poker/main/update.lua
 ```
 
-Auf dem Hauptcomputer `1`, auf jedem Spielercomputer `2` eingeben. Das Update sichert vorhandene Programmdateien als `.bak` beziehungsweise `.bak2` usw., uebernimmt die vorhandenen Einstellungen und laesst `poker_state_0` und `poker_state_1` unveraendert. Auf dem Hauptcomputer aktualisiert es Tischanzeige, Zeichenbibliothek und Wiederherstellung; auf Spielercomputern Spielerprogramm und Zeichenbibliothek. Bei einer Fehlermeldung nicht erneut Geld buchen oder die Sicherungen loeschen; die genaue Meldung pruefen.
+Auf dem Hauptcomputer `1`, auf jedem Spielercomputer `2` eingeben. Das Update legt voruebergehend Sicherungen der Programmdateien an, uebernimmt die vorhandenen Einstellungen und laesst `poker_state_0` und `poker_state_1` unveraendert. Nach einem erfolgreichen Update loescht es die dabei neu erstellten Sicherungen. Bereits vorhandene Sicherungsdateien bleiben erhalten; bei einem Fehler bleiben die neuen Sicherungen fuer die Wiederherstellung liegen. Auf dem Hauptcomputer aktualisiert es Tischanzeige, Pokerregeln, Zeichenbibliothek und Wiederherstellung; auf Spielercomputern Spielerprogramm und Zeichenbibliothek. Bei einer Fehlermeldung nicht erneut Geld buchen oder die Sicherungen loeschen; die genaue Meldung pruefen.
 
 ## Anmeldung und Spielen
 

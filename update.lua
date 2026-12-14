@@ -99,5 +99,13 @@ for i,item in ipairs(incoming) do
   end
   print('Aktualisiert: '..item.name)
 end
+-- Backups are needed for rollback until every file has been replaced.
+-- Remove only backups created by this update; older backups belong to the user.
+for _,item in ipairs(incoming) do
+  if item.backup then
+    local ok,err=pcall(fs.delete,item.backup)
+    if not ok then print('Update erfolgreich, Sicherung konnte nicht geloescht werden: '..item.backup..' ('..tostring(err)..')') end
+  end
+end
 print('Fertig. Einstellungen und Spielstaende bleiben erhalten.')
 print(mode=='1' and 'Start: poker_table' or 'Start: poker_player')
