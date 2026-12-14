@@ -1,5 +1,5 @@
 -- Shared monitor drawing helpers. ComputerCraft font uses CP437 suit glyphs.
--- POKER_RELEASE=20261214-2
+-- POKER_RELEASE=20261214-3
 local D={}
 -- Render into memory and update only changed parts of each physical row.
 -- This avoids visibly clearing a monitor on every network or input event.
@@ -93,6 +93,70 @@ local font={
   Q={'111','101','101','111','001'}, J={'011','001','001','101','111'},
   T={'111','010','010','010','010'},
   S={'111','100','111','001','111'}, R={'110','101','110','101','101'},
+  C={'111','100','100','100','111'}, D={'110','101','101','101','110'},
+  F={'111','100','110','100','100'}, H={'101','101','111','101','101'},
+  I={'111','010','010','010','111'}, L={'100','100','100','100','111'},
+  N={'101','111','111','111','101'}, O={'111','101','101','101','111'},
+  ['$']={'011','110','010','011','110'}, ['+']={'000','010','111','010','000'},
+  ['>']={'100','010','001','010','100'}, [' ']={'000','000','000','000','000'},
+}
+-- A finer 4x7 font is used whenever the available space permits it.
+local fineFont={
+  ['0']={'0110','1001','1011','1101','1001','1001','0110'},
+  ['1']={'0010','0110','0010','0010','0010','0010','0111'},
+  ['2']={'1110','0001','0001','0110','1000','1000','1111'},
+  ['3']={'1110','0001','0001','0110','0001','0001','1110'},
+  ['4']={'1001','1001','1001','1111','0001','0001','0001'},
+  ['5']={'1111','1000','1000','1110','0001','0001','1110'},
+  ['6']={'0111','1000','1000','1110','1001','1001','0110'},
+  ['7']={'1111','0001','0010','0010','0100','0100','0100'},
+  ['8']={'0110','1001','1001','0110','1001','1001','0110'},
+  ['9']={'0110','1001','1001','0111','0001','0001','1110'},
+  A={'0110','1001','1001','1111','1001','1001','1001'},
+  C={'0111','1000','1000','1000','1000','1000','0111'},
+  D={'1110','1001','1001','1001','1001','1001','1110'},
+  F={'1111','1000','1000','1110','1000','1000','1000'},
+  H={'1001','1001','1001','1111','1001','1001','1001'},
+  I={'1111','0110','0110','0110','0110','0110','1111'},
+  L={'1000','1000','1000','1000','1000','1000','1111'},
+  N={'1001','1101','1101','1011','1011','1001','1001'},
+  O={'0110','1001','1001','1001','1001','1001','0110'},
+  R={'1110','1001','1001','1110','1010','1001','1001'},
+  S={'0111','1000','1000','0110','0001','0001','1110'},
+  T={'1111','0110','0110','0110','0110','0110','0110'},
+  ['$']={'0110','1111','1100','0110','0011','1111','0110'},
+  ['+']={'0000','0110','0110','1111','0110','0110','0000'},
+  ['>']={'1000','0100','0010','0001','0010','0100','1000'},
+  [' ']={'0000','0000','0000','0000','0000','0000','0000'},
+}
+-- Thin 5x7 pixel strokes retain more letter detail than the compact font.
+local detailFont={
+  ['0']={'01110','10001','10011','10101','11001','10001','01110'},
+  ['1']={'00100','01100','00100','00100','00100','00100','01110'},
+  ['2']={'01110','10001','00001','00110','01000','10000','11111'},
+  ['3']={'11110','00001','00001','01110','00001','00001','11110'},
+  ['4']={'00010','00110','01010','10010','11111','00010','00010'},
+  ['5']={'11111','10000','10000','11110','00001','00001','11110'},
+  ['6']={'01110','10000','10000','11110','10001','10001','01110'},
+  ['7']={'11111','00001','00010','00100','01000','01000','01000'},
+  ['8']={'01110','10001','10001','01110','10001','10001','01110'},
+  ['9']={'01110','10001','10001','01111','00001','00001','01110'},
+  A={'01110','10001','10001','11111','10001','10001','10001'},
+  C={'01111','10000','10000','10000','10000','10000','01111'},
+  D={'11110','10001','10001','10001','10001','10001','11110'},
+  F={'11111','10000','10000','11110','10000','10000','10000'},
+  H={'10001','10001','10001','11111','10001','10001','10001'},
+  I={'11111','00100','00100','00100','00100','00100','11111'},
+  L={'10000','10000','10000','10000','10000','10000','11111'},
+  N={'10001','11001','11001','10101','10011','10011','10001'},
+  O={'01110','10001','10001','10001','10001','10001','01110'},
+  R={'11110','10001','10001','11110','10100','10010','10001'},
+  S={'01111','10000','10000','01110','00001','00001','11110'},
+  T={'11111','00100','00100','00100','00100','00100','00100'},
+  ['$']={'00100','01111','10100','01110','00101','11110','00100'},
+  ['+']={'00000','00100','00100','11111','00100','00100','00000'},
+  ['>']={'10000','01000','00100','00010','00100','01000','10000'},
+  [' ']={'00000','00000','00000','00000','00000','00000','00000'},
 }
 -- CC:Tweaked's 128-159 glyphs hold a 2x3 pixel pattern per text cell.
 -- Pick two palette colours per cell and use the lower-right pixel as the
@@ -140,25 +204,40 @@ local function paintPixels(m,x,y,image)
     m.setCursorPos(x,y+row); m.blit(table.concat(chars),table.concat(fgs),table.concat(bgs))
   end
 end
-function D.rotatedButton(m,x,y,w,h,label,rotation,bg)
+function D.rotatedText(m,x,y,w,h,label,rotation,fg,bg)
   local image=pixels(w*2,h*3,bg)
-  local baseW=#label*4-1; local baseH=5
+  label=tostring(label):upper()
+  local selected,glyphW,baseH=detailFont,5,7
+  local function fits(gw,gh)
+    local bw=#label*(gw+1)-1
+    local ow=(rotation==90 or rotation==270) and gh or bw
+    local oh=(rotation==90 or rotation==270) and bw or gh
+    return ow<=image.w and oh<=image.h
+  end
+  if not fits(glyphW,baseH) then selected,glyphW,baseH=fineFont,4,7 end
+  if not fits(glyphW,baseH) then selected,glyphW,baseH=font,3,5 end
+  if not fits(glyphW,baseH) then return false end
+  local baseW=#label*(glyphW+1)-1
   local outW=(rotation==90 or rotation==270) and baseH or baseW
   local outH=(rotation==90 or rotation==270) and baseW or baseH
   local ox=math.floor((image.w-outW)/2); local oy=math.floor((image.h-outH)/2)
   for i=1,#label do
-    local shape=font[label:sub(i,i)]
+    local shape=selected[label:sub(i,i)]
     assert(shape,'Missing button glyph')
-    for row=0,4 do for col=0,2 do if shape[row+1]:sub(col+1,col+1)=='1' then
-      local px,py=(i-1)*4+col,row; local rx,ry
+    for row=0,baseH-1 do for col=0,glyphW-1 do if shape[row+1]:sub(col+1,col+1)=='1' then
+      local px,py=(i-1)*(glyphW+1)+col,row; local rx,ry
       if rotation==90 then rx,ry=baseH-1-py,px
       elseif rotation==180 then rx,ry=baseW-1-px,baseH-1-py
       elseif rotation==270 then rx,ry=py,baseW-1-px
       else rx,ry=px,py end
-      image.set(ox+rx,oy+ry,colors.white)
+      image.set(ox+rx,oy+ry,fg)
     end end end
   end
   paintPixels(m,x,y,image)
+  return true
+end
+function D.rotatedButton(m,x,y,w,h,label,rotation,bg)
+  return D.rotatedText(m,x,y,w,h,label,rotation,colors.white,bg)
 end
 local suits={
   {'01010','11111','11111','01110','00100'},
@@ -243,11 +322,11 @@ local function cardImage(card,w,h,folded,compact)
     local size=5*suitScale
     drawShape(image,suits[card.suit],math.floor((w-size)/2),math.floor((h-size)/2),ink,suitScale,false)
   elseif card.rank>=11 then
-    local art=court[card.rank]; local left=math.floor((w-9)/2)
+    local art=court[card.rank]; local artWidth=#art[1]; local left=math.floor((w-artWidth)/2)
     local half=math.min(#art,math.floor((h-7)/2)); local top=math.floor(h/2)-half
     for row=0,half-1 do
       local src=math.floor(row*#art/half)+1
-      for col=0,8 do
+      for col=0,artWidth-1 do
         local color=courtColors[art[src]:sub(col+1,col+1)]
         if color then
           image.set(left+col,top+row,color)

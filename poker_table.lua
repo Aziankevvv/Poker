@@ -1,5 +1,5 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261214-2
+-- POKER_RELEASE=20261214-4
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
@@ -23,7 +23,7 @@ if PLAYER_MODEM~=CFG.modem then rednet.open(PLAYER_MODEM) end
 -- Reserve space around the board for all four seats when possible.
 tableMon.setTextScale(0.5)
 local tw,th=tableMon.getSize()
-local wideTable=tw>=76 and th>=33
+local wideTable=tw>=90 and th>=33
 if not wideTable then
   tableMon.setTextScale(1); tw,th=tableMon.getSize()
   if tw<39 or th<19 then tableMon.setTextScale(0.5); tw,th=tableMon.getSize() end
@@ -176,17 +176,20 @@ local function drawInput()
   end
 end
 local function totalPot() local n=0 if g then for _,p in ipairs(g.players) do n=n+p.total end end return n end
+local function tableButtonGeometry()
+  local width,height=11,2
+  local edge,sideHeight=wideTable and 3 or 2,7
+  return math.floor((tw-width)/2)+1,width,height,edge,math.floor((th-sideHeight)/2)+1,sideHeight
+end
 local function tableButtons(m)
   local enabled=screen.mode=='idle' and not reveal and (not g or g.street=='Ende')
   local color=enabled and colors.green or colors.gray
-  local x=math.floor((tw-11)/2)+1
-  D.rotatedButton(m,x,1,11,2,'START',180,color)
-  D.rotatedButton(m,x,th-1,11,2,'START',0,color)
-  local sy=math.floor((th-7)/2)+1
-  local edge=wideTable and 5 or 2
+  local x,width,height,edge,sy,sideHeight=tableButtonGeometry()
+  D.rotatedButton(m,x,1,width,height,'START',180,color)
+  D.rotatedButton(m,x,th-height+1,width,height,'START',0,color)
   if wideTable then
-    D.rotatedButton(m,1,sy,edge,7,'START',90,color)
-    D.rotatedButton(m,tw-edge+1,sy,edge,7,'START',270,color)
+    D.rotatedButton(m,1,sy,edge,sideHeight,'START',90,color)
+    D.rotatedButton(m,tw-edge+1,sy,edge,sideHeight,'START',270,color)
   else
     D.text(m,1,sy,string.rep(' ',edge),colors.white,color); D.text(m,tw-edge+1,sy,string.rep(' ',edge),colors.white,color)
     for i=1,5 do
@@ -197,6 +200,38 @@ local function tableButtons(m)
     D.text(m,1,sy+6,string.rep(' ',edge),colors.white,color); D.text(m,tw-edge+1,sy+6,string.rep(' ',edge),colors.white,color)
   end
 end
+local function seatLabel(m,seat,stack,turn,flag,win)
+  local stackText=string.format('%.0f',stack)
+  if seat==1 or seat==3 then
+    -- Place the label between the seat's cards and the community cards.
+    local width=tw-12
+    local x=math.floor((tw-width)/2)+1
+    local middleY=seat==3 and 11 or th-11
+    local rotation=seat==3 and 180 or 0
+    local maxLength=math.floor((width*2+1)/4)
+    local prefix=turn and '>' or ''
+    local label=prefix..'TISCH '..seat..' $'..stackText
+    if #label>maxLength then label=prefix..'T'..seat..' $'..stackText end
+    local winnings=win>0 and (' +'..string.format('%.0f',win)) or ''
+    for _,extra in ipairs({flag or '',winnings}) do
+      if extra~='' and #label+#extra<=maxLength then label=label..extra end
+    end
+    D.rotatedText(m,x,middleY,width,2,label,rotation,turn and colors.yellow or colors.white,colors.green)
+    return
+  end
+  local x,y,w,h,rotation
+  if seat==2 then x,y,w,h,rotation=tw-5,4,3,th-6,270
+  else x,y,w,h,rotation=4,4,3,th-6,90 end
+  local pixelsAvailable=(rotation==90 or rotation==270) and h*3 or w*2
+  local maxLength=math.floor((pixelsAvailable+1)/4)
+  local prefix=turn and '>' or ''
+  local label=prefix..'TISCH '..seat..' $'..stackText
+  if #label>maxLength then label=prefix..'T'..seat..' $'..stackText end
+  for _,extra in ipairs({flag or '',win>0 and (' +'..string.format('%.0f',win)) or ''}) do
+    if extra~='' and #label+#extra<=maxLength then label=label..extra end
+  end
+  D.rotatedText(m,x,y,w,h,label,rotation,turn and colors.yellow or colors.white,colors.green)
+end
 local function drawTable()
   local tableMon=tableCanvas
   D.clear(tableMon,colors.green)
@@ -205,7 +240,7 @@ local function drawTable()
     local pot='Pot: '..totalPot()..'  Blinds: '..CFG.smallBlind..'/'..CFG.bigBlind
     if wideTable then pot=pot:sub(1,math.max(1,math.floor(tw/2)-9)) end
     D.text(tableMon,2,3,pot,colors.white,colors.green)
-    local available=wideTable and tw-38 or tw-10
+    local available=wideTable and tw-40 or tw-10
     local cw=math.min(13,math.floor((available-4)/5))
     if cw<9 then cw=7 end
     local ch=cw>=9 and (wideTable and math.min(13,th-24) or math.min(11,th-9)) or 7
@@ -230,9 +265,9 @@ local function drawTable()
         local cx=math.floor((tw-13)/2)+1
         local sideY=math.floor((th-9)/2)+1
         local cardX,cardY,rotation
-        if seat==1 then cardX,cardY,rotation=cx,th-10,0
+        if seat==1 then cardX,cardY,rotation=cx,th-9,0
         elseif seat==2 then cardX,cardY,rotation=tw-17,sideY,270
-        elseif seat==3 then cardX,cardY,rotation=cx,4,180
+        elseif seat==3 then cardX,cardY,rotation=cx,3,180
         else cardX,cardY,rotation=7,sideY,90 end
         for n=1,2 do
           local dx=(seat==1 or seat==3) and (n-1)*7 or 0
@@ -241,11 +276,8 @@ local function drawTable()
         end
         local win=0
         if g.street=='Ende' and not reveal then for _,r in ipairs(g.results) do if r.player==i then win=win+r.amount end end end
-        local label=marker..name..' $'..stack..' '..flag..(win>0 and (' +'..win) or '')
-        if seat==1 then D.text(tableMon,math.max(2,math.floor((tw-#label)/2)+1),th-11,label,colors.white,colors.green)
-        elseif seat==3 then D.text(tableMon,math.max(2,math.floor((tw-#label)/2)+1),12,label,colors.white,colors.green)
-        elseif seat==2 then D.text(tableMon,math.max(2,tw-#label),sideY+9,label,colors.white,colors.green)
-        else D.text(tableMon,2,sideY+9,label,colors.white,colors.green) end
+        local status=(i==g.button and ' D' or '')..(p.folded and ' FOLD' or (stack==0 and ' ALLIN' or ''))
+        seatLabel(tableMon,seat,stack,g.turn==i,status,win)
       else
         if showCards then
           local function short(c)
@@ -261,7 +293,11 @@ local function drawTable()
     end
   else
     D.text(tableMon,2,4,'2 bis 4 Spieler anmelden',colors.white,colors.green)
-    for i,p in ipairs(state.players) do D.text(tableMon,2,5+i,playerName(p)..'   Chips '..p.stack,colors.white,colors.green) end
+    for i,p in ipairs(state.players) do
+      local seat=tableNumber(p.client)
+      if wideTable and seat then seatLabel(tableMon,seat,p.stack,false,'',0)
+      else D.text(tableMon,2,5+i,playerName(p)..'   Chips '..p.stack,colors.white,colors.green) end
+    end
   end
   if screen.notice and screen.notice~='Diskette einlegen' then D.text(tableMon,2,2,screen.notice,colors.lightGray,colors.green) end
   tableButtons(tableMon)
@@ -400,11 +436,9 @@ while true do
     renderTable=sendPlayers or oldMode~=screen.mode or oldNotice~=screen.notice
   elseif ev[1]=='monitor_touch' and ev[2]==CFG.tableMonitor then
     local x,y=ev[3],ev[4]
-    local startX=math.floor((tw-11)/2)+1
-    local startY=math.floor((th-7)/2)+1
-    local horizontal=(y<=2 or y>=th-1) and x>=startX and x<startX+11
-    local edge=wideTable and 5 or 2
-    local vertical=(x<=edge or x>=tw-edge+1) and y>=startY and y<startY+7
+    local startX,startWidth,startHeight,edge,startY,sideHeight=tableButtonGeometry()
+    local horizontal=(y<=startHeight or y>=th-startHeight+1) and x>=startX and x<startX+startWidth
+    local vertical=(x<=edge or x>=tw-edge+1) and y>=startY and y<startY+sideHeight
     if (horizontal or vertical) and screen.mode=='idle' then
       local oldSeq=state.seq
       startHand(); dirty=true; sendPlayers=state.seq~=oldSeq
