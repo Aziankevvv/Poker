@@ -1,6 +1,11 @@
 -- Aktualisiert Poker-Dateien ohne Spielstaende oder vorhandene Einstellungen zu loeschen.
 local ROOT='https://raw.githubusercontent.com/Aziankevvv/Poker/main/'
-local RELEASE='-- POKER_RELEASE=20261214-1'
+local RELEASES={
+  ['poker_table.lua']='-- POKER_RELEASE=20261214-2',
+  ['poker_draw.lua']='-- POKER_RELEASE=20261214-2',
+  ['poker_player.lua']='-- POKER_RELEASE=20261214-1',
+  ['poker_recover.lua']='-- POKER_RELEASE=20261214-1',
+}
 local modes={
   ['1']={'poker_table.lua','poker_draw.lua','poker_recover.lua'},
   ['2']={'poker_player.lua','poker_draw.lua'},
@@ -49,7 +54,7 @@ for _,name in ipairs(files) do
   local code=response.getResponseCode and response.getResponseCode() or 200
   local text=response.readAll(); response.close()
   if code~=200 or not text or text=='' then error('Ungueltige Antwort fuer '..name..'. Nichts geaendert.',0) end
-  if not text:find(RELEASE,1,true) then error('Neue Version von '..name..' fehlt auf GitHub. Nichts geaendert.',0) end
+  if not text:find(RELEASES[name],1,true) then error('Neue Version von '..name..' fehlt auf GitHub. Nichts geaendert.',0) end
   if name=='poker_table.lua' then
     text=replaceTable(text,'CFG',true)
     text=replaceScalar(text,'PLAYER_MODEM',false)

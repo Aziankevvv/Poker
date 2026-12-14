@@ -1,5 +1,5 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261214-1
+-- POKER_RELEASE=20261214-2
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
@@ -23,7 +23,7 @@ if PLAYER_MODEM~=CFG.modem then rednet.open(PLAYER_MODEM) end
 -- Reserve space around the board for all four seats when possible.
 tableMon.setTextScale(0.5)
 local tw,th=tableMon.getSize()
-local wideTable=tw>=70 and th>=33
+local wideTable=tw>=76 and th>=33
 if not wideTable then
   tableMon.setTextScale(1); tw,th=tableMon.getSize()
   if tw<39 or th<19 then tableMon.setTextScale(0.5); tw,th=tableMon.getSize() end
@@ -133,7 +133,7 @@ end
 local function drawInput()
   D.clear(inputCanvas,colors.black)
   if screen.mode=='pin' or screen.mode=='buyin' then
-    local title=screen.mode=='pin' and 'PIN EINGEBEN' or ('T'..screen.tableNumber..' BUY-IN')
+    local title=screen.mode=='pin' and 'PIN MAX 5' or ('T'..screen.tableNumber..' BUY-IN')
     text(2,1,title,colors.yellow)
     D.button(inputCanvas,iw-5,1,6,'X',colors.red)
     local value=screen.mode=='pin' and string.rep('*',#screen.value) or screen.value
@@ -180,18 +180,22 @@ local function tableButtons(m)
   local enabled=screen.mode=='idle' and not reveal and (not g or g.street=='Ende')
   local color=enabled and colors.green or colors.gray
   local x=math.floor((tw-11)/2)+1
-  D.button(m,x,1,11,'START',color); D.button(m,x,2,11,'',color)
-  D.button(m,x,th-1,11,'',color); D.button(m,x,th,11,'START',color)
+  D.rotatedButton(m,x,1,11,2,'START',180,color)
+  D.rotatedButton(m,x,th-1,11,2,'START',0,color)
   local sy=math.floor((th-7)/2)+1
   local edge=wideTable and 5 or 2
-  D.text(m,1,sy,string.rep(' ',edge),colors.white,color); D.text(m,tw-edge+1,sy,string.rep(' ',edge),colors.white,color)
-  for i=1,5 do
-    local c=('START'):sub(i,i)
-    local label=wideTable and ('  '..c..'  ') or (' '..c)
-    D.text(m,1,sy+i,label,colors.white,color)
-    D.text(m,tw-edge+1,sy+i,label,colors.white,color)
+  if wideTable then
+    D.rotatedButton(m,1,sy,edge,7,'START',90,color)
+    D.rotatedButton(m,tw-edge+1,sy,edge,7,'START',270,color)
+  else
+    D.text(m,1,sy,string.rep(' ',edge),colors.white,color); D.text(m,tw-edge+1,sy,string.rep(' ',edge),colors.white,color)
+    for i=1,5 do
+      local label=' '..('START'):sub(i,i)
+      D.text(m,1,sy+i,label,colors.white,color)
+      D.text(m,tw-edge+1,sy+i,label,colors.white,color)
+    end
+    D.text(m,1,sy+6,string.rep(' ',edge),colors.white,color); D.text(m,tw-edge+1,sy+6,string.rep(' ',edge),colors.white,color)
   end
-  D.text(m,1,sy+6,string.rep(' ',edge),colors.white,color); D.text(m,tw-edge+1,sy+6,string.rep(' ',edge),colors.white,color)
 end
 local function drawTable()
   local tableMon=tableCanvas
@@ -201,10 +205,10 @@ local function drawTable()
     local pot='Pot: '..totalPot()..'  Blinds: '..CFG.smallBlind..'/'..CFG.bigBlind
     if wideTable then pot=pot:sub(1,math.max(1,math.floor(tw/2)-9)) end
     D.text(tableMon,2,3,pot,colors.white,colors.green)
-    local available=wideTable and tw-28 or tw-10
+    local available=wideTable and tw-38 or tw-10
     local cw=math.min(13,math.floor((available-4)/5))
     if cw<9 then cw=7 end
-    local ch=cw>=9 and (wideTable and math.min(13,th-22) or math.min(11,th-9)) or 7
+    local ch=cw>=9 and (wideTable and math.min(13,th-24) or math.min(11,th-9)) or 7
     local gap=wideTable and 1 or (tw>=5*cw+14 and 1 or 0)
     local boardWidth=5*cw+4*gap
     local x=math.floor((tw-boardWidth)/2)+1
@@ -223,25 +227,25 @@ local function drawTable()
       local name=person and playerName(person) or p.name
       local seat=person and tableNumber(person.client)
       if wideTable and seat then
-        local cx=math.floor((tw-11)/2)+1
-        local sideY=math.floor((th-11)/2)+1
+        local cx=math.floor((tw-13)/2)+1
+        local sideY=math.floor((th-9)/2)+1
         local cardX,cardY,rotation
-        if seat==1 then cardX,cardY,rotation=cx,th-9,0
-        elseif seat==2 then cardX,cardY,rotation=tw-12,sideY,270
+        if seat==1 then cardX,cardY,rotation=cx,th-10,0
+        elseif seat==2 then cardX,cardY,rotation=tw-17,sideY,270
         elseif seat==3 then cardX,cardY,rotation=cx,4,180
         else cardX,cardY,rotation=7,sideY,90 end
         for n=1,2 do
-          local dx=(seat==1 or seat==3) and (n-1)*6 or 0
-          local dy=(seat==2 or seat==4) and (n-1)*6 or 0
+          local dx=(seat==1 or seat==3) and (n-1)*7 or 0
+          local dy=(seat==2 or seat==4) and (n-1)*5 or 0
           D.seatCard(tableMon,cardX+dx,cardY+dy,showCards and p.cards[n] or nil,rotation,p.folded)
         end
         local win=0
         if g.street=='Ende' and not reveal then for _,r in ipairs(g.results) do if r.player==i then win=win+r.amount end end end
         local label=marker..name..' $'..stack..' '..flag..(win>0 and (' +'..win) or '')
-        if seat==1 then D.text(tableMon,math.max(2,math.floor((tw-#label)/2)+1),th-10,label,colors.white,colors.green)
-        elseif seat==3 then D.text(tableMon,math.max(2,math.floor((tw-#label)/2)+1),11,label,colors.white,colors.green)
-        elseif seat==2 then D.text(tableMon,math.max(2,tw-#label),sideY+11,label,colors.white,colors.green)
-        else D.text(tableMon,2,sideY+11,label,colors.white,colors.green) end
+        if seat==1 then D.text(tableMon,math.max(2,math.floor((tw-#label)/2)+1),th-11,label,colors.white,colors.green)
+        elseif seat==3 then D.text(tableMon,math.max(2,math.floor((tw-#label)/2)+1),12,label,colors.white,colors.green)
+        elseif seat==2 then D.text(tableMon,math.max(2,tw-#label),sideY+9,label,colors.white,colors.green)
+        else D.text(tableMon,2,sideY+9,label,colors.white,colors.green) end
       else
         if showCards then
           local function short(c)
@@ -278,8 +282,9 @@ local function sendViews()
     rednet.send(p.client,payload,PROTO)
   end
 end
-local function redraw(sendPlayers)
-  drawTable(); drawInput(); tableCanvas.flush(); inputCanvas.flush()
+local function redraw(sendPlayers,renderTable)
+  if renderTable~=false then drawTable(); tableCanvas.flush() end
+  drawInput(); inputCanvas.flush()
   if sendPlayers then sendViews() end
 end
 local function settle()
@@ -361,7 +366,8 @@ local function inputTouch(x,y)
     local row=(y-y0)/step; local col=math.floor((x-x0)/7)
     if row%1~=0 or row<0 or row>3 or col<0 or col>2 or (x-x0)%7>=5 then return end
     local keys={'1','2','3','4','5','6','7','8','9','<','0','OK'}; local k=keys[row*3+col+1]
-    if k=='OK' then confirm() elseif k=='<' then screen.value=screen.value:sub(1,-2) elseif #screen.value<12 then screen.value=screen.value..k end
+    local limit=screen.mode=='pin' and 5 or 12
+    if k=='OK' then confirm() elseif k=='<' then screen.value=screen.value:sub(1,-2) elseif #screen.value<limit then screen.value=screen.value..k end
     return
   end
   if y==1 and x>=iw-7 then reset('Abgebrochen'); return end
@@ -381,7 +387,7 @@ math.randomseed((os.epoch and os.epoch('utc') or os.time()*1000)+os.getComputerI
 redraw(true)
 while true do
   local ev={os.pullEvent()}
-  local dirty,sendPlayers=false,false
+  local dirty,sendPlayers,renderTable=false,false,true
   if ev[1]=='disk' and ev[2]==CFG.drive and (screen.mode=='idle' or screen.mode=='leave_wait') then
     dirty=true
     local intent=screen.mode=='leave_wait' and 'leave' or nil
@@ -389,8 +395,9 @@ while true do
     if reveal or (g and g.street~='Ende') then reset('Bitte Ende der Hand abwarten')
     elseif account then screen={mode='pin',account=account,value='',intent=intent} else reset('Keine gueltige Bankdiskette') end
   elseif ev[1]=='monitor_touch' and ev[2]==CFG.inputMonitor then
-    local oldSeq=state.seq
+    local oldSeq,oldMode,oldNotice=state.seq,screen.mode,screen.notice
     inputTouch(ev[3],ev[4]); dirty=true; sendPlayers=state.seq~=oldSeq
+    renderTable=sendPlayers or oldMode~=screen.mode or oldNotice~=screen.notice
   elseif ev[1]=='monitor_touch' and ev[2]==CFG.tableMonitor then
     local x,y=ev[3],ev[4]
     local startX=math.floor((tw-11)/2)+1
@@ -424,5 +431,5 @@ while true do
     else reveal.timer=os.startTimer(2) end
     dirty=true; sendPlayers=true
   end
-  if dirty then redraw(sendPlayers) elseif sendPlayers then sendViews() end
+  if dirty then redraw(sendPlayers,renderTable) elseif sendPlayers then sendViews() end
 end

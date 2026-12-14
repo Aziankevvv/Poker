@@ -1,5 +1,5 @@
 -- Shared monitor drawing helpers. ComputerCraft font uses CP437 suit glyphs.
--- POKER_RELEASE=20261214-1
+-- POKER_RELEASE=20261214-2
 local D={}
 -- Render into memory and update only changed parts of each physical row.
 -- This avoids visibly clearing a monitor on every network or input event.
@@ -28,16 +28,20 @@ function D.buffer(target)
     sync()
     for y=1,height do lines[y]=string.rep(' ',width); foregrounds[y]=string.rep(code(fg),width); backgrounds[y]=string.rep(code(bg),width) end
   end
-  function buf.write(value)
-    local s=tostring(value); local start=cursorX; cursorX=cursorX+#s
+  function buf.blit(value,fgText,bgText)
+    local s=tostring(value); assert(#s==#fgText and #s==#bgText,'blit strings must have equal lengths')
+    local start=cursorX; cursorX=cursorX+#s
     if cursorY<1 or cursorY>height or start>width then return end
-    if start<1 then s=s:sub(2-start); start=1 end
-    s=s:sub(1,width-start+1); if #s==0 then return end
+    if start<1 then local offset=2-start; s=s:sub(offset); fgText=fgText:sub(offset); bgText=bgText:sub(offset); start=1 end
+    local length=width-start+1
+    s=s:sub(1,length); fgText=fgText:sub(1,length); bgText=bgText:sub(1,length)
+    if #s==0 then return end
     local stop=start+#s-1; local y=cursorY
     lines[y]=lines[y]:sub(1,start-1)..s..lines[y]:sub(stop+1)
-    foregrounds[y]=foregrounds[y]:sub(1,start-1)..string.rep(code(fg),#s)..foregrounds[y]:sub(stop+1)
-    backgrounds[y]=backgrounds[y]:sub(1,start-1)..string.rep(code(bg),#s)..backgrounds[y]:sub(stop+1)
+    foregrounds[y]=foregrounds[y]:sub(1,start-1)..fgText..foregrounds[y]:sub(stop+1)
+    backgrounds[y]=backgrounds[y]:sub(1,start-1)..bgText..backgrounds[y]:sub(stop+1)
   end
+  function buf.write(value) local s=tostring(value); buf.blit(s,string.rep(code(fg),#s),string.rep(code(bg),#s)) end
   function buf.flush()
     sync()
     for y=1,height do
@@ -88,116 +92,213 @@ local font={
   A={'010','101','111','101','101'}, K={'101','110','100','110','101'},
   Q={'111','101','101','111','001'}, J={'011','001','001','101','111'},
   T={'111','010','010','010','010'},
+  S={'111','100','111','001','111'}, R={'110','101','110','101','101'},
 }
-function D.bigCard(m,x,y,c,w,h)
-  if w<9 or h<9 then D.card(m,x,y,c); return end
-  if not c then
-    for row=0,h-1 do D.text(m,x,y+row,string.rep(' ',w),colors.white,colors.white) end
-    for row=1,h-2 do
-      D.text(m,x+1,y+row,string.rep(' ',w-2),colors.white,colors.blue)
-      for col=1,w-2 do if (row+col)%4==0 then D.text(m,x+col,y+row,' ',colors.white,colors.lightBlue) end end
+-- CC:Tweaked's 128-159 glyphs hold a 2x3 pixel pattern per text cell.
+-- Pick two palette colours per cell and use the lower-right pixel as the
+-- background, which permits every 2-colour pattern without bit operations.
+local rgb={
+  [colors.white]={240,240,240},[colors.black]={17,17,17},[colors.gray]={76,76,76},
+  [colors.lightGray]={153,153,153},[colors.red]={204,76,76},[colors.blue]={51,102,204},
+  [colors.lightBlue]={153,178,242},[colors.yellow]={222,216,125},[colors.orange]={242,178,51},
+  [colors.green]={87,166,78},[colors.lime]={127,204,25},
+}
+local hexColors={}
+for i=0,15 do hexColors[2^i]=('0123456789abcdef'):sub(i+1,i+1) end
+local function hexColor(color) return hexColors[color] end
+local function distance(a,b)
+  local x,y=rgb[a] or rgb[colors.black],rgb[b] or rgb[colors.black]
+  return (x[1]-y[1])^2+(x[2]-y[2])^2+(x[3]-y[3])^2
+end
+local function pixels(w,h,bg)
+  local p={w=w,h=h,data={}}
+  for y=1,h do p.data[y]={} for x=1,w do p.data[y][x]=bg end end
+  function p.set(x,y,col) if x>=0 and x<w and y>=0 and y<h then p.data[y+1][x+1]=col end end
+  function p.rect(x,y,rw,rh,col) for yy=y,y+rh-1 do for xx=x,x+rw-1 do p.set(xx,yy,col) end end end
+  return p
+end
+local function paintPixels(m,x,y,image)
+  local cw,ch=math.ceil(image.w/2),math.ceil(image.h/3)
+  local weights={1,2,4,8,16}
+  for row=0,ch-1 do
+    local chars,fgs,bgs={},{},{}
+    for col=0,cw-1 do
+      local cell={}
+      for dy=0,2 do for dx=0,1 do
+        local px,py=col*2+dx,row*3+dy
+        cell[#cell+1]=(image.data[py+1] and image.data[py+1][px+1]) or colors.white
+      end end
+      local bg=cell[6]; local counts={}; local fg=bg; local best=0
+      for i=1,5 do local colr=cell[i]; if colr~=bg then counts[colr]=(counts[colr] or 0)+1; if counts[colr]>best then fg,best=colr,counts[colr] end end end
+      local mask=0
+      if fg~=bg then for i=1,5 do
+        if cell[i]==fg or (cell[i]~=bg and distance(cell[i],fg)<distance(cell[i],bg)) then mask=mask+weights[i] end
+      end end
+      chars[#chars+1]=fg==bg and ' ' or string.char(128+mask)
+      fgs[#fgs+1]=hexColor(fg); bgs[#bgs+1]=hexColor(bg)
     end
-    local label='POKER'
-    D.text(m,x+math.floor((w-#label)/2),y+math.floor(h/2),label,colors.white,colors.blue)
-    return
-  end
-  local ink=c.suit<=2 and colors.red or colors.black
-  local rank=({[14]='A',[13]='K',[12]='Q',[11]='J'})[c.rank] or tostring(c.rank)
-  for row=0,h-1 do D.text(m,x,y+row,string.rep(' ',w),ink,colors.white) end
-  D.text(m,x+1,y,rank..glyph[c.suit],ink,colors.white)
-  D.text(m,x+w-#rank-2,y+h-1,glyph[c.suit]..rank,ink,colors.white)
-  if c.rank==10 and w>=13 and h>=13 then
-    -- A compact, genuinely two-digit 10, mirrored for the opposite seat.
-    local ten={'0100111','1100101','0100111'}
-    for row=1,3 do for col=1,7 do
-      if ten[row]:sub(col,col)=='1' then
-        D.text(m,x+col,y+row,' ',ink,ink)
-        D.text(m,x+w-1-col,y+h-1-row,' ',ink,ink)
-      end
-    end end
-  else
-    -- On smaller cards the pixel T denotes 10; the full 10 is also printed.
-    local pattern=font[c.rank==10 and 'T' or rank]
-    for row=1,5 do for col=1,3 do
-      if pattern[row]:sub(col,col)=='1' then
-        D.text(m,x+col,y+row,' ',ink,ink)
-        D.text(m,x+w-1-col,y+h-1-row,' ',ink,ink)
-      end
-    end end
-  end
-  if h>=11 then
-    D.text(m,x+2,y+6,glyph[c.suit],ink,colors.white)
-    D.text(m,x+w-3,y+h-7,glyph[c.suit],ink,colors.white)
-  end
-  local mid=math.floor((w-1)/2)
-  local middleY=math.floor((h-1)/2)
-  if c.rank==14 and w>=13 and h>=11 then
-    local suitShapes={
-      {'01010','11111','11111','01110','00100'},
-      {'00100','01110','11111','01110','00100'},
-      {'01010','11111','01110','00100','01110'},
-      {'00100','01110','11111','00100','01110'},
-    }
-    local shape=suitShapes[c.suit]
-    for row=1,5 do for col=1,5 do
-      if shape[row]:sub(col,col)=='1' then D.text(m,x+mid-3+col,y+middleY-3+row,' ',ink,ink) end
-    end end
-  elseif c.rank>=11 and w>=13 and h>=11 then
-    local portraits={
-      [11]={'01110','11011','01110','11111','01010'},
-      [12]={'10101','11111','01110','11011','11111'},
-      [13]={'10101','11111','01110','11111','01010'},
-    }
-    local portrait=portraits[c.rank]
-    for row=1,5 do for col=1,5 do
-      if portrait[row]:sub(col,col)=='1' then D.text(m,x+mid-3+col,y+middleY-3+row,' ',ink,ink) end
-    end end
-  elseif c.rank<=10 and w>=11 and h>=11 then
-    local ys=(c.rank==10 and h>=13) and {4,5,6,7,8} or {2,math.floor((h-1)*0.35),middleY,math.floor((h-1)*0.65),h-3}
-    local patterns={
-      [2]={{0,1},{0,5}}, [3]={{0,1},{0,3},{0,5}},
-      [4]={{-1,1},{1,1},{-1,5},{1,5}},
-      [5]={{-1,1},{1,1},{0,3},{-1,5},{1,5}},
-      [6]={{-1,1},{1,1},{-1,3},{1,3},{-1,5},{1,5}},
-      [7]={{-1,1},{1,1},{0,2},{-1,3},{1,3},{-1,5},{1,5}},
-      [8]={{-1,1},{1,1},{0,2},{-1,3},{1,3},{0,4},{-1,5},{1,5}},
-      [9]={{-1,1},{1,1},{-1,2},{1,2},{0,3},{-1,4},{1,4},{-1,5},{1,5}},
-      [10]={{-1,1},{1,1},{-1,2},{1,2},{-1,3},{1,3},{-1,4},{1,4},{-1,5},{1,5}},
-    }
-    for _,p in ipairs(patterns[c.rank]) do D.text(m,x+mid+p[1],y+ys[p[2]],glyph[c.suit],ink,colors.white) end
-  else
-    D.text(m,x+mid,y+middleY,glyph[c.suit],ink,colors.white)
+    m.setCursorPos(x,y+row); m.blit(table.concat(chars),table.concat(fgs),table.concat(bgs))
   end
 end
--- A small seat card, rotated as pixels, so ranks face the player on that side.
--- 10 is rendered as T to fit. Suit symbols are repeated in the corners.
+function D.rotatedButton(m,x,y,w,h,label,rotation,bg)
+  local image=pixels(w*2,h*3,bg)
+  local baseW=#label*4-1; local baseH=5
+  local outW=(rotation==90 or rotation==270) and baseH or baseW
+  local outH=(rotation==90 or rotation==270) and baseW or baseH
+  local ox=math.floor((image.w-outW)/2); local oy=math.floor((image.h-outH)/2)
+  for i=1,#label do
+    local shape=font[label:sub(i,i)]
+    assert(shape,'Missing button glyph')
+    for row=0,4 do for col=0,2 do if shape[row+1]:sub(col+1,col+1)=='1' then
+      local px,py=(i-1)*4+col,row; local rx,ry
+      if rotation==90 then rx,ry=baseH-1-py,px
+      elseif rotation==180 then rx,ry=baseW-1-px,baseH-1-py
+      elseif rotation==270 then rx,ry=py,baseW-1-px
+      else rx,ry=px,py end
+      image.set(ox+rx,oy+ry,colors.white)
+    end end end
+  end
+  paintPixels(m,x,y,image)
+end
+local suits={
+  {'01010','11111','11111','01110','00100'},
+  {'00100','01110','11111','01110','00100'},
+  {'00100','01110','11111','00100','01110'},
+  {'00100','01110','11111','10101','01110'},
+}
+local tinySuits={
+  {'101','111','010'}, {'010','111','010'},
+  {'010','111','010'}, {'010','111','111'},
+}
+local pipLayouts={
+  [2]={{0,1},{0,5}}, [3]={{0,1},{0,3},{0,5}},
+  [4]={{-1,1},{1,1},{-1,5},{1,5}}, [5]={{-1,1},{1,1},{0,3},{-1,5},{1,5}},
+  [6]={{-1,1},{1,1},{-1,3},{1,3},{-1,5},{1,5}},
+  [7]={{-1,1},{1,1},{0,2},{-1,3},{1,3},{-1,5},{1,5}},
+  [8]={{-1,1},{1,1},{0,2},{-1,3},{1,3},{0,4},{-1,5},{1,5}},
+  [9]={{-1,1},{1,1},{-1,2},{1,2},{0,3},{-1,4},{1,4},{-1,5},{1,5}},
+  [10]={{-1,1},{1,1},{0,1.5},{-1,2},{1,2},{-1,4},{1,4},{0,4.5},{-1,5},{1,5}},
+}
+-- Stylised double-headed court figures, using classic playing-card colours.
+local court={
+  [11]={'..BBBBB..','.BBYYYBB.','..KYYYK..','..KWWWK..','..KWKWK..','..KWWWK..','...KKK...','.RRYBYRR.','RBBBYBBBR','RBYBYBYBR','.BRRYRRB.','..BBYBB..'},
+  [12]={'.Y.Y.Y.Y.','..YYYYY..','.RYYYYYR.','..KWWWK..','..KWKWK..','..KWWWK..','...KKK...','.BBYRYBB.','BBRRYRRBB','RBYBYBYBR','.RRBYBRR.','..BBYBB..'},
+  [13]={'.Y.Y.Y.Y.','.YYYYYYY.','.KYYKYYK.','..KWWWK..','..KWKWK..','..KWWWK..','...KKK...','.RRRBRRR.','RBBBYBBBR','RBYBYBYBR','.RRBYBRR.','..BBYBB..'},
+}
+local courtColors={B=colors.blue,R=colors.red,Y=colors.yellow,K=colors.black,W=colors.white}
+local cornerRanks={
+  ['2']={'01110','11011','00011','00110','01100','11000','11111'},
+  ['3']={'11110','00011','00011','01110','00011','00011','11110'},
+  ['4']={'00011','00111','01111','11011','11111','00011','00011'},
+  ['5']={'11111','11000','11000','11110','00011','00011','11110'},
+  ['6']={'01110','11000','11000','11110','11011','11011','01110'},
+  ['7']={'11111','00011','00110','00110','01100','01100','01100'},
+  ['8']={'01110','11011','11011','01110','11011','11011','01110'},
+  ['9']={'01110','11011','11011','01111','00011','00011','01110'},
+  ['10']={'10111','10101','10101','10101','10101','10101','10111'},
+  A={'01110','11011','11011','11111','11011','11011','11011'},
+  J={'01111','00011','00011','00011','11011','11011','01110'},
+  Q={'01110','11011','11011','11011','11111','01110','00011'},
+  K={'11011','11110','11100','11100','11110','11011','11011'},
+}
+local function drawShape(image,shape,x,y,color,scale,invert)
+  local sh,sw=#shape,#shape[1]
+  for row=0,sh-1 do for col=0,sw-1 do
+    local sx=invert and (sw-col) or (col+1)
+    local sy=invert and (sh-row) or (row+1)
+    if shape[sy]:sub(sx,sx)=='1' then image.rect(x+col*scale,y+row*scale,scale,scale,color) end
+  end end
+end
+local function cardImage(card,w,h,folded,compact)
+  local image=pixels(w,h,colors.white)
+  if not card then
+    local base=folded and colors.gray or colors.blue
+    local accent=folded and colors.lightGray or colors.lightBlue
+    image.rect(1,1,w-2,h-2,base)
+    for y=2,h-3 do for x=2,w-3 do
+      if (x+y)%6==0 or (x-y)%6==0 then image.set(x,y,accent) end
+    end end
+    return image
+  end
+  local ink=card.suit<=2 and colors.red or colors.black
+  local rank=({[14]='A',[13]='K',[12]='Q',[11]='J'})[card.rank] or tostring(card.rank)
+  local scale=(w>=22 and h>=33) and 2 or 1
+  if cornerRanks[rank] then scale=1 end
+  local rankShape=cornerRanks[rank] or font[rank]
+  local rankW=#rankShape[1]*scale
+  local rankH=#rankShape*scale
+  local topX,topY=1,2
+  drawShape(image,rankShape,topX,topY,ink,scale,false)
+  drawShape(image,rankShape,w-topX-rankW,h-topY-rankH,ink,scale,true)
+  local cornerSuit=(w>=22 and h>=33) and suits[card.suit] or tinySuits[card.suit]
+  local suitW=#cornerSuit[1]
+  local suitY=topY+rankH+1
+  drawShape(image,cornerSuit,topX,suitY,ink,1,false)
+  drawShape(image,cornerSuit,w-topX-suitW,h-suitY-#cornerSuit,ink,1,true)
+  -- The small seat cards have room for the two corner indices, but not a
+  -- full central pip layout without obscuring those indices.
+  if compact then return image end
+  if card.rank==14 then
+    local suitScale=(w>=18 and h>=27) and 2 or 1
+    local size=5*suitScale
+    drawShape(image,suits[card.suit],math.floor((w-size)/2),math.floor((h-size)/2),ink,suitScale,false)
+  elseif card.rank>=11 then
+    local art=court[card.rank]; local left=math.floor((w-9)/2)
+    local half=math.min(#art,math.floor((h-7)/2)); local top=math.floor(h/2)-half
+    for row=0,half-1 do
+      local src=math.floor(row*#art/half)+1
+      for col=0,8 do
+        local color=courtColors[art[src]:sub(col+1,col+1)]
+        if color then
+          image.set(left+col,top+row,color)
+          image.set(w-1-(left+col),h-1-(top+row),color)
+        end
+      end
+    end
+  else
+    -- Dense cards use smaller individual pips so neighbouring symbols do not merge.
+    local shape=(w>=22 and h>=33 and card.rank<=6) and suits[card.suit] or tinySuits[card.suit]
+    local size=#shape
+    local top=math.max(3,math.floor(h*0.18)); local bottom=h-size-top
+    local ys={} for i=1,5 do ys[i]=math.floor(top+(bottom-top)*(i-1)/4+0.5) end
+    local middle=math.floor((w-size)/2)
+    local side=math.max(2,math.ceil(size/2))
+    if card.rank==10 and h>=33 then
+      -- Four paired rows and two centre pips, with a gap between every pip.
+      for _,py in ipairs({5,13,h-16,h-8}) do
+        drawShape(image,shape,middle-side,py,ink,1,py>math.floor(h/2))
+        drawShape(image,shape,middle+side,py,ink,1,py>math.floor(h/2))
+      end
+      for _,py in ipairs({9,h-12}) do drawShape(image,shape,middle,py,ink,1,py>math.floor(h/2)) end
+    else
+      for _,pip in ipairs(pipLayouts[card.rank]) do
+        local index=pip[2]
+        local py=index%1==0 and ys[index] or math.floor((ys[math.floor(index)]+ys[math.ceil(index)])/2)
+        drawShape(image,shape,middle+pip[1]*side,py,ink,1,py>math.floor(h/2))
+      end
+    end
+  end
+  return image
+end
+function D.bigCard(m,x,y,c,w,h)
+  if w<9 or h<9 then D.card(m,x,y,c); return end
+  paintPixels(m,x,y,cardImage(c,w*2,h*3,false))
+end
+-- Rotate the actual square subpixels, rather than rotating character cells.
 function D.seatCard(m,x,y,c,rotation,folded)
   rotation=rotation or 0
-  local w,h=(rotation==90 or rotation==270) and 7 or 5,(rotation==90 or rotation==270) and 5 or 7
-  local ink=c and (c.suit<=2 and colors.red or colors.black) or colors.white
-  local bg=c and colors.white or (folded and colors.lightGray or colors.white)
-  for row=0,h-1 do D.text(m,x,y+row,string.rep(' ',w),ink,bg) end
-  local function at(cx,cy,s,fg,bgColor)
+  local source=cardImage(c,12,24,folded,true)
+  local rw,rh=(rotation==90 or rotation==270) and source.h or source.w,(rotation==90 or rotation==270) and source.w or source.h
+  local result=pixels(math.ceil(rw/2)*2,math.ceil(rh/3)*3,colors.green)
+  for sy=0,source.h-1 do for sx=0,source.w-1 do
     local dx,dy
-    if rotation==90 then dx,dy=6-cy,cx
-    elseif rotation==180 then dx,dy=4-cx,6-cy
-    elseif rotation==270 then dx,dy=cy,4-cx
-    else dx,dy=cx,cy end
-    D.text(m,x+dx,y+dy,s,fg,bgColor)
-  end
-  if not c then
-    for cy=1,5 do for cx=1,3 do
-      local shade=folded and colors.gray or ((cx+cy)%2==0 and colors.lightBlue or colors.blue)
-      at(cx,cy,' ',colors.white,shade)
-    end end
-    return
-  end
-  local rank=({[14]='A',[13]='K',[12]='Q',[11]='J',[10]='T'})[c.rank] or tostring(c.rank)
-  local pattern=font[rank]
-  for cy=1,5 do for cx=1,3 do
-    if pattern[cy]:sub(cx,cx)=='1' then at(cx,cy,' ',ink,ink) end
+    if rotation==90 then dx,dy=source.h-1-sy,sx
+    elseif rotation==180 then dx,dy=source.w-1-sx,source.h-1-sy
+    elseif rotation==270 then dx,dy=sy,source.w-1-sx
+    else dx,dy=sx,sy end
+    result.set(dx,dy,source.data[sy+1][sx+1])
   end end
-  at(0,0,glyph[c.suit],ink,colors.white); at(4,6,glyph[c.suit],ink,colors.white)
+  paintPixels(m,x,y,result)
 end
 function D.cardName(c)
   local rank=({[14]='A',[13]='K',[12]='Q',[11]='J'})[c.rank] or tostring(c.rank)
