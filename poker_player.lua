@@ -1,5 +1,6 @@
 -- Pro Spielercomputer: SERVER_ID auf die Computer-ID des Tisches setzen.
-local SERVER_ID=0
+-- POKER_RELEASE=20261214-1
+local SERVER_ID=6840
 local MODEM='back'
 local MONITOR=nil -- nil: Computerbildschirm; sonst z.B. 'top' (Advanced Monitor)
 local PROTO='texas-poker-v1'
@@ -7,8 +8,9 @@ local D=require('poker_draw')
 assert(SERVER_ID~=0,'SERVER_ID in poker_player.lua setzen')
 assert(peripheral.getType(MODEM)=='modem','Modem nicht gefunden')
 rednet.open(MODEM)
-local display=MONITOR and assert(peripheral.wrap(MONITOR),'Monitor nicht gefunden') or term.current()
-if MONITOR then display.setTextScale(0.5) end
+local physicalDisplay=MONITOR and assert(peripheral.wrap(MONITOR),'Monitor nicht gefunden') or term.current()
+if MONITOR then physicalDisplay.setTextScale(0.5) end
+local display=D.buffer(physicalDisplay)
 local w,h=display.getSize(); assert(w>=24 and h>=16,'Bildschirm muss mindestens 24 x 16 Zeichen gross sein')
 local view={phase='Verbinde',board={}}
 local status='Warten auf den Tisch'
@@ -25,13 +27,15 @@ local function draw()
     for i,k in ipairs(digits) do local x=2+((i-1)%3)*7; local y=7+math.floor((i-1)/3)*2; D.button(display,x,y,5,k,k=='OK' and colors.green or colors.gray) end
     D.button(display,w-7,1,7,'ABBR',colors.red)
   else
-    if view.cards then D.card(display,2,5,view.cards[1]); D.card(display,11,5,view.cards[2]) end
-    D.text(display,21,5,view.cards and D.cardName(view.cards[1]) or '',colors.white,colors.black)
-    D.text(display,21,7,view.cards and D.cardName(view.cards[2]) or '',colors.white,colors.black)
+    if view.cards then D.bigCard(display,2,4,view.cards[1],9,9); D.bigCard(display,12,4,view.cards[2],9,9) end
+    D.text(display,22,5,view.cards and D.cardName(view.cards[1]) or '',colors.white,colors.black)
+    D.text(display,22,7,view.cards and D.cardName(view.cards[2]) or '',colors.white,colors.black)
   end
   if not raising and view.turn then
-    D.text(display,2,13,'Mitgehen: '..tostring(view.call or 0)..' | Min auf: '..tostring(view.minRaise),colors.yellow,colors.black)
-    D.text(display,2,14,status,colors.lightGray,colors.black)
+    local info='Mitgehen: '..tostring(view.call or 0)..' | Min auf: '..tostring(view.minRaise)
+    local showError=status~='Warten auf den naechsten Zug' and status~='Warten auf den Tisch'
+    D.text(display,2,13,(h<17 and showError) and status or info,colors.yellow,colors.black)
+    if h>=17 then D.text(display,2,14,status,colors.lightGray,colors.black) end
     D.button(display,2,h-2,7,'FOLD',colors.red)
     D.button(display,10,h-2,8,view.call==0 and 'CHECK' or 'CALL',colors.green)
     D.button(display,19,h-2,8,'RAISE',colors.blue)
@@ -39,6 +43,7 @@ local function draw()
   elseif not raising then
     D.text(display,2,13,view.folded and 'Du hast gefoldet.' or status,colors.lightGray,colors.black)
   end
+  display.flush()
 end
 local function send(action,target) rednet.send(SERVER_ID,{type='action',action=action,target=target,turnToken=view.turnToken},PROTO) end
 local function submit() if tonumber(amount) then send('raise',tonumber(amount)); raising=false; amount='' end end

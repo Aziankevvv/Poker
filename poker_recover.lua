@@ -1,4 +1,5 @@
 -- Nur nach manueller Pruefung der betreffenden Buchung auf dem Bankserver ausfuehren.
+-- POKER_RELEASE=20261214-1
 local function slot(n)
   local name='poker_state_'..n; if not fs.exists(name) then return nil end
   local f=assert(fs.open(name,'r')); local raw=f.readAll(); f.close()
