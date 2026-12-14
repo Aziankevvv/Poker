@@ -1,4 +1,5 @@
 -- Texas Hold'em rules engine. Amounts are non-negative integer chips.
+-- POKER_RELEASE=20261215-1
 local M = {}
 local names = {'High Card','Paar','Zwei Paare','Drilling','Strasse','Flush','Full House','Vierling','Straight Flush'}
 local function copy(t) local r={} for i,v in ipairs(t) do r[i]=v end return r end
