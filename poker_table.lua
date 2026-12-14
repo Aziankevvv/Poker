@@ -1,5 +1,5 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261214-4
+-- POKER_RELEASE=20261215-3
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
@@ -50,6 +50,7 @@ if not a and not b and (fs.exists(STATE..'0') or fs.exists(STATE..'1')) then
   error('Spielstand beschaedigt. Nicht neu beginnen; Dateien sichern und untersuchen.')
 end
 local state=(a and b and (a.seq>b.seq and a or b)) or a or b or {seq=0,players={},buttonAccount=nil}
+state.parked=state.parked or {}
 local function save()
   state.seq=state.seq+1
   local f=assert(fs.open(STATE..(state.seq%2),'w'),'Spielstand kann nicht gespeichert werden')
@@ -59,7 +60,7 @@ local function removePlayer(index)
   if state.buttonIndex and index<=state.buttonIndex then state.buttonIndex=state.buttonIndex-1 end
   table.remove(state.players,index)
 end
-local function active() local r={} for i,p in ipairs(state.players) do if p.stack>0 then r[#r+1]=i end end return r end
+local function active() local r={} for i,p in ipairs(state.players) do if p.stack>0 and not p.sittingOut then r[#r+1]=i end end return r end
 local function tableNumber(client)
   for i,id in ipairs(PLAYER_COMPUTERS) do if id==client then return i end end
 end
@@ -74,14 +75,19 @@ end
 local function applyPending()
   local p=state.pending
   if p.kind=='wit' then state.players[#state.players+1]={account=p.account,client=p.client,stack=p.amount,name=p.name or 'S'..p.account}
-  elseif p.kind=='dep' then removePlayer(p.index)
+  elseif p.kind=='dep' then
+    if p.parked then
+      local old=assert(state.parked[p.index],'Altes Guthaben nicht gefunden')
+      assert(old.account==p.account and old.stack==p.amount,'Altes Guthaben stimmt nicht')
+      table.remove(state.parked,p.index)
+    else removePlayer(p.index) end
   else error('Unbekannter Buchungstyp') end
   state.game=nil; state.pending=nil; save()
 end
 local function request(kind,account,amount,pin,metadata)
   local msg=kind=='bal' and {'bal',account,CFG.atm,pin} or {kind,account,amount,CFG.atm,pin}
   if kind~='bal' then
-    state.pending={kind=kind,account=account,amount=amount,index=metadata.index,client=metadata.client,name=metadata.name}; save()
+    state.pending={kind=kind,account=account,amount=amount,index=metadata.index,client=metadata.client,name=metadata.name,parked=metadata.parked}; save()
   end
   rednet.send(CFG.bank,msg,'banking')
   local deadline=os.clock()+8
@@ -115,7 +121,19 @@ local function visibleStack(p,i)
   return value
 end
 local screen={mode='idle',value='',notice='Diskette einlegen'}
+local autoStart=nil
+local AUTO_DELAY=15
 local function reset(notice) screen={mode='idle',value='',notice=notice or 'Diskette einlegen'} end
+local function syncAutoStart()
+  local ready=screen.mode=='idle' and not reveal and (not g or g.street=='Ende') and #active()>=2
+  if not ready then
+    if autoStart then autoStart=nil; return true end
+  elseif not autoStart then
+    autoStart={remaining=AUTO_DELAY,timer=os.startTimer(1)}
+    return true
+  end
+  return false
+end
 local function text(x,y,s,fg,bg) D.text(inputCanvas,x,y,s,fg or colors.white,bg or colors.black) end
 local function keypadLayout()
   local step=ih>=16 and 2 or 1
@@ -124,6 +142,10 @@ end
 local function inputButtons()
   if ih>=16 then return ih-4,ih-2 end
   return ih-3,ih-1
+end
+local function menuColumns()
+  local width=math.floor((iw-3)/2)
+  return 2,3+width,width
 end
 local function tableChoice(n)
   local width=ih>=16 and 10 or math.min(10,math.floor((iw-3)/2))
@@ -146,19 +168,44 @@ local function drawInput()
   end
   text(2,1,ih>=16 and 'TEXAS HOLD EM' or 'POKER',colors.yellow)
   if screen.mode=='idle' then
+    if autoStart then text(2,2,'Naechste Hand: '..autoStart.remaining..'s',colors.yellow) end
     text(2,3,screen.notice,colors.lightGray)
     text(2,5,'Diskette: Anmelden / Auszahlen')
     text(2,ih>=16 and 7 or 4,'Angemeldet: '..#state.players..' / 4')
     local cashRow,startRow=inputButtons()
-    D.button(inputCanvas,2,cashRow,math.min(18,iw-2),'AUSZAHLEN',colors.blue)
+    local left,right,width=menuColumns()
+    D.button(inputCanvas,left,cashRow,width,width<11 and 'AUSZAHL' or 'AUSZAHLEN',colors.blue)
+    D.button(inputCanvas,right,cashRow,width,width<11 and 'ALT-GUT' or 'ALTE CHIPS',colors.blue)
+    D.button(inputCanvas,left,cashRow+1,width,width<11 and 'PAUSE' or 'AUSSETZEN',colors.gray)
+    D.button(inputCanvas,right,cashRow+1,width,'RESET',colors.red)
     D.button(inputCanvas,2,startRow,math.min(18,iw-2),'HAND STARTEN',colors.green)
     return
   end
   if screen.mode=='leave_wait' then
-    text(2,3,'AUSZAHLEN / VERLASSEN',colors.yellow)
+    text(2,3,screen.intent=='parked' and 'ALTE CHIPS AUSZAHLEN' or 'AUSZAHLEN / VERLASSEN',colors.yellow)
     text(2,5,'Bankdiskette einlegen')
     text(2,7,'Dann PIN eingeben')
     text(2,9,'Chips gehen aufs Konto',colors.lightGray)
+    D.button(inputCanvas,iw-7,1,7,'ABBR',colors.red)
+    return
+  end
+  if screen.mode=='reset_confirm' then
+    text(2,3,'ALLE PLAETZE FREIGEBEN?',colors.yellow)
+    text(2,4,'Chips bleiben gespeichert',colors.white)
+    local left,right,width=menuColumns()
+    local cashRow=inputButtons()
+    D.button(inputCanvas,left,cashRow,width,'RESET JA',colors.red)
+    D.button(inputCanvas,right,cashRow,width,'ABBR',colors.gray)
+    return
+  end
+  if screen.mode=='pause' then
+    text(2,3,'Tisch aussetzen / aktiv:',colors.yellow)
+    for n=1,4 do
+      local x,y,width=tableChoice(n)
+      local person
+      for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then person=p end end
+      D.button(inputCanvas,x,y,width,'Tisch '..n,not person and colors.gray or (person.sittingOut and colors.orange or colors.green))
+    end
     D.button(inputCanvas,iw-7,1,7,'ABBR',colors.red)
     return
   end
@@ -276,7 +323,7 @@ local function drawTable()
         end
         local win=0
         if g.street=='Ende' and not reveal then for _,r in ipairs(g.results) do if r.player==i then win=win+r.amount end end end
-        local status=(i==g.button and ' D' or '')..(p.folded and ' FOLD' or (stack==0 and ' ALLIN' or ''))
+        local status=(i==g.button and ' D' or '')..(p.folded and ' FOLD' or (stack==0 and ' ALLIN' or ''))..(person and person.sittingOut and ' SIT' or '')
         seatLabel(tableMon,seat,stack,g.turn==i,status,win)
       else
         if showCards then
@@ -291,15 +338,25 @@ local function drawTable()
         D.text(tableMon,2,th-#g.players+i-2,marker..name..' $'..stack..' E:'..p.bet..' '..flag..revealed..(win>0 and (' +'..win) or ''),colors.white,colors.green)
       end
     end
+    -- Seats sitting out are not in the current hand but remain reserved.
+    if wideTable then
+      local playing={}
+      for _,si in ipairs(g.seatMap or {}) do playing[si]=true end
+      for si,p in ipairs(state.players) do
+        local seat=tableNumber(p.client)
+        if not playing[si] and seat then seatLabel(tableMon,seat,p.stack,false,p.sittingOut and ' SIT' or '',0) end
+      end
+    end
   else
     D.text(tableMon,2,4,'2 bis 4 Spieler anmelden',colors.white,colors.green)
     for i,p in ipairs(state.players) do
       local seat=tableNumber(p.client)
-      if wideTable and seat then seatLabel(tableMon,seat,p.stack,false,'',0)
+      if wideTable and seat then seatLabel(tableMon,seat,p.stack,false,p.sittingOut and ' SIT' or '',0)
       else D.text(tableMon,2,5+i,playerName(p)..'   Chips '..p.stack,colors.white,colors.green) end
     end
   end
-  if screen.notice and screen.notice~='Diskette einlegen' then D.text(tableMon,2,2,screen.notice,colors.lightGray,colors.green) end
+  if autoStart then D.text(tableMon,2,2,'Naechste Hand: '..autoStart.remaining..'s',colors.yellow,colors.green)
+  elseif screen.notice and screen.notice~='Diskette einlegen' then D.text(tableMon,2,2,screen.notice,colors.lightGray,colors.green) end
   tableButtons(tableMon)
 end
 local PROTO='texas-poker-v1'
@@ -308,7 +365,7 @@ local function notifyLeft(p)
 end
 local function sendViews()
   for si,p in ipairs(state.players) do
-    local payload={type='view',name=playerName(p),stack=p.stack,phase=g and displayStreet() or 'Lobby',board=visibleBoard(),turn=false}
+    local payload={type='view',name=playerName(p),stack=p.stack,phase=p.sittingOut and 'Pausiert' or (g and displayStreet() or 'Lobby'),board=visibleBoard(),turn=false}
     if g then
       for i,mapping in ipairs(g.seatMap) do if mapping==si then
         local gp=g.players[i]; payload.cards=gp.cards; payload.stack=visibleStack(gp,i); payload.turn=not reveal and g.turn==i; payload.turnToken=tostring(state.seq)..':'..i; payload.bet=gp.bet; payload.call=math.max(0,g.current-gp.bet); payload.minRaise=g.current+g.minRaise; payload.current=g.current; payload.folded=gp.folded
@@ -361,6 +418,18 @@ local function authenticate(pin)
   if not ok then reset('PIN/Bank: '..tostring(res)); return end
   local index
   for i,p in ipairs(state.players) do if p.account==screen.account then index=i end end
+  local parkedIndex
+  for i,p in ipairs(state.parked) do if p.account==screen.account then parkedIndex=i end end
+  assert(not (index and parkedIndex),'Konto gleichzeitig am Tisch und im alten Guthaben')
+  if screen.intent=='parked' and not parkedIndex then reset('Kein altes Guthaben'); return end
+  if parkedIndex then
+    if g and g.street~='Ende' then reset('Auszahlung erst nach der Hand'); return end
+    local old=state.parked[parkedIndex]
+    if old.stack==0 then table.remove(state.parked,parkedIndex); save(); reset('Altes Guthaben ist leer'); return end
+    local worked,why=request('dep',old.account,old.stack,pin,{index=parkedIndex,parked=true})
+    if worked then state.game=nil; g=nil; save(); reset('Alte Chips ausgezahlt') else reset('Bank: '..tostring(why)) end
+    return
+  end
   if index then
     if g and g.street~='Ende' then reset('Auszahlung erst nach der Hand'); return end
     local p=state.players[index]
@@ -386,12 +455,46 @@ local function confirm()
 end
 local function inputTouch(x,y)
   if screen.mode=='idle' then
-    if x>=2 and x<=19 then
-      local cashRow,startRow=inputButtons()
-      if y==startRow then startHand()
-      elseif y==cashRow then
-        if reveal or (g and g.street~='Ende') then reset('Auszahlung erst nach der Hand')
-        else screen={mode='leave_wait',value=''} end
+    local cashRow,startRow=inputButtons()
+    local left,right,width=menuColumns()
+    if y==startRow and x>=2 and x<=math.min(19,iw-1) then startHand(); return end
+    local isLeft=x>=left and x<left+width
+    local isRight=x>=right and x<right+width
+    if (y==cashRow or y==cashRow+1) and (isLeft or isRight) then
+      if reveal or (g and g.street~='Ende') then reset(y==cashRow and 'Auszahlung erst nach der Hand' or 'Bitte Ende der Hand abwarten'); return end
+      if y==cashRow then screen={mode='leave_wait',value='',intent=isRight and 'parked' or 'leave'}
+      elseif isLeft then screen={mode='pause',value=''}
+      else screen={mode='reset_confirm',value=''} end
+    end
+    return
+  end
+  if screen.mode=='reset_confirm' then
+    local row=inputButtons()
+    local left,right,width=menuColumns()
+    if y==row and x>=right and x<right+width then reset('Abgebrochen'); return end
+    if y==row and x>=left and x<left+width then
+      -- No bank transaction occurs: retain each account's chips until it authenticates.
+      local seen={}
+      for _,p in ipairs(state.parked) do assert(not seen[p.account],'Doppeltes altes Guthaben'); seen[p.account]=true end
+      for _,p in ipairs(state.players) do assert(not seen[p.account],'Konto bereits im alten Guthaben'); seen[p.account]=true end
+      local previous=state.players
+      for _,p in ipairs(previous) do if p.stack>0 then state.parked[#state.parked+1]={account=p.account,stack=p.stack} end end
+      state.players={}; state.game=nil; g=nil; state.buttonAccount=nil; state.buttonIndex=nil
+      save()
+      for _,p in ipairs(previous) do notifyLeft(p) end
+      reset('Plaetze frei; Chips gesichert')
+    end
+    return
+  end
+  if screen.mode=='pause' then
+    if y==1 and x>=iw-7 then reset('Abgebrochen'); return end
+    for n=1,4 do
+      local bx,by,width=tableChoice(n)
+      if y==by and x>=bx and x<bx+width then
+        for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then
+          p.sittingOut=not p.sittingOut; save(); reset(p.sittingOut and 'Tisch setzt aus' or 'Tisch spielt wieder'); return
+        end end
+        screen.message='Tisch ist frei'; return
       end
     end
     return
@@ -420,13 +523,14 @@ local function inputTouch(x,y)
   end
 end
 math.randomseed((os.epoch and os.epoch('utc') or os.time()*1000)+os.getComputerID())
+syncAutoStart()
 redraw(true)
 while true do
   local ev={os.pullEvent()}
   local dirty,sendPlayers,renderTable=false,false,true
   if ev[1]=='disk' and ev[2]==CFG.drive and (screen.mode=='idle' or screen.mode=='leave_wait') then
     dirty=true
-    local intent=screen.mode=='leave_wait' and 'leave' or nil
+    local intent=screen.mode=='leave_wait' and screen.intent or nil
     local account=disk.getID(CFG.drive); disk.eject(CFG.drive)
     if reveal or (g and g.street~='Ende') then reset('Bitte Ende der Hand abwarten')
     elseif account then screen={mode='pin',account=account,value='',intent=intent} else reset('Keine gueltige Bankdiskette') end
@@ -464,6 +568,15 @@ while true do
     if reveal.index>#reveal.steps then reveal=nil; reset('Hand beendet')
     else reveal.timer=os.startTimer(2) end
     dirty=true; sendPlayers=true
+  elseif ev[1]=='timer' and autoStart and ev[2]==autoStart.timer then
+    autoStart.remaining=autoStart.remaining-1
+    if autoStart.remaining<=0 then
+      autoStart=nil
+      local oldSeq=state.seq
+      startHand(); sendPlayers=state.seq~=oldSeq
+    else autoStart.timer=os.startTimer(1) end
+    dirty=true
   end
+  if syncAutoStart() then dirty=true; renderTable=true end
   if dirty then redraw(sendPlayers,renderTable) elseif sendPlayers then sendViews() end
 end

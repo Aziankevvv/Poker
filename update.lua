@@ -1,11 +1,11 @@
 -- Aktualisiert Poker-Dateien ohne Spielstaende oder vorhandene Einstellungen zu loeschen.
 local ROOT='https://raw.githubusercontent.com/Aziankevvv/Poker/main/'
 local RELEASES={
-  ['poker_table.lua']='-- POKER_RELEASE=20261214-4',
+  ['poker_table.lua']='-- POKER_RELEASE=20261215-3',
   ['poker_engine.lua']='-- POKER_RELEASE=20261215-1',
   ['poker_draw.lua']='-- POKER_RELEASE=20261214-3',
   ['poker_player.lua']='-- POKER_RELEASE=20261214-1',
-  ['poker_recover.lua']='-- POKER_RELEASE=20261214-1',
+  ['poker_recover.lua']='-- POKER_RELEASE=20261215-2',
 }
 local modes={
   ['1']={'poker_table.lua','poker_engine.lua','poker_draw.lua','poker_recover.lua'},
