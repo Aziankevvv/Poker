@@ -1,5 +1,5 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261215-3
+-- POKER_RELEASE=20261215-5
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
@@ -105,6 +105,7 @@ end
 if state.pending then error('OFFENE BANKBUCHUNG. NICHT WIEDERHOLEN. Siehe README Wiederherstellung.') end
 local g=state.game
 local reveal=nil
+local flip=nil
 local function displayStreet()
   if not reveal then return g and g.street or 'WARTEN' end
   return ({[3]='Flop',[4]='Turn',[5]='River'})[reveal.steps[reveal.index]]
@@ -112,6 +113,7 @@ end
 local function visibleBoard()
   if not g then return {} end
   local count=reveal and reveal.steps[reveal.index] or #g.board
+  if flip then count=math.min(count,flip.current-1+(flip.frame>=4 and 1 or 0)) end
   local cards={} for i=1,count do cards[i]=g.board[i] end
   return cards
 end
@@ -125,7 +127,7 @@ local autoStart=nil
 local AUTO_DELAY=15
 local function reset(notice) screen={mode='idle',value='',notice=notice or 'Diskette einlegen'} end
 local function syncAutoStart()
-  local ready=screen.mode=='idle' and not reveal and (not g or g.street=='Ende') and #active()>=2
+  local ready=screen.mode=='idle' and not reveal and not flip and (not g or g.street=='Ende') and #active()>=2
   if not ready then
     if autoStart then autoStart=nil; return true end
   elseif not autoStart then
@@ -152,6 +154,14 @@ local function tableChoice(n)
   local firstY=ih>=16 and 7 or 4
   return 2+((n-1)%2)*(width+1),firstY+math.floor((n-1)/2)*2,width
 end
+local function jokerRow(inSelection)
+  if inSelection then return ih>=16 and 12 or 7 end
+  return ih>=16 and 9 or 5
+end
+local function jokerButton()
+  local width=math.min(17,iw-2)
+  D.button(inputCanvas,2,jokerRow(screen.mode=='table'),width,state.jokerEnabled and 'JOKER: EIN' or 'JOKER: AUS',state.jokerEnabled and colors.orange or colors.gray)
+end
 local function drawInput()
   D.clear(inputCanvas,colors.black)
   if screen.mode=='pin' or screen.mode=='buyin' then
@@ -170,7 +180,7 @@ local function drawInput()
   if screen.mode=='idle' then
     if autoStart then text(2,2,'Naechste Hand: '..autoStart.remaining..'s',colors.yellow) end
     text(2,3,screen.notice,colors.lightGray)
-    text(2,5,'Diskette: Anmelden / Auszahlen')
+    jokerButton()
     text(2,ih>=16 and 7 or 4,'Angemeldet: '..#state.players..' / 4')
     local cashRow,startRow=inputButtons()
     local left,right,width=menuColumns()
@@ -178,19 +188,36 @@ local function drawInput()
     D.button(inputCanvas,right,cashRow,width,width<11 and 'ALT-GUT' or 'ALTE CHIPS',colors.blue)
     D.button(inputCanvas,left,cashRow+1,width,width<11 and 'PAUSE' or 'AUSSETZEN',colors.gray)
     D.button(inputCanvas,right,cashRow+1,width,'RESET',colors.red)
-    D.button(inputCanvas,2,startRow,math.min(18,iw-2),'HAND STARTEN',colors.green)
+    D.button(inputCanvas,left,startRow,width,'START',colors.green)
+    D.button(inputCanvas,right,startRow,width,width<11 and 'ALLE' or 'ALLE RAUS',colors.red)
     return
   end
   if screen.mode=='leave_wait' then
-    text(2,3,screen.intent=='parked' and 'ALTE CHIPS AUSZAHLEN' or 'AUSZAHLEN / VERLASSEN',colors.yellow)
-    text(2,5,'Bankdiskette einlegen')
-    text(2,7,'Dann PIN eingeben')
-    text(2,9,'Chips gehen aufs Konto',colors.lightGray)
+    if #state.parked>0 then
+      local pages=math.ceil(#state.parked/3)
+      local page=math.max(1,math.min(screen.page or 1,pages))
+      text(2,2,'Offen: '..#state.parked..'  S'..page..'/'..pages,colors.yellow)
+      for i=1,3 do
+        local p=state.parked[(page-1)*3+i]
+        if p then text(2,i+2,(p.seat and ('Tisch '..p.seat) or 'Karte')..' #'..tostring(p.account),colors.white) end
+      end
+      text(2,6,'Diskette einlegen')
+      text(2,7,'Dann PIN eingeben')
+      if pages>1 then
+        D.button(inputCanvas,2,8,5,'<',colors.gray)
+        D.button(inputCanvas,8,8,5,'>',colors.gray)
+      end
+    else
+      text(2,3,screen.intent=='parked' and 'ALTE CHIPS AUSZAHLEN' or 'AUSZAHLEN / VERLASSEN',colors.yellow)
+      text(2,5,'Bankdiskette einlegen')
+      text(2,7,'Dann PIN eingeben')
+      text(2,9,'Chips gehen aufs Konto',colors.lightGray)
+    end
     D.button(inputCanvas,iw-7,1,7,'ABBR',colors.red)
     return
   end
   if screen.mode=='reset_confirm' then
-    text(2,3,'ALLE PLAETZE FREIGEBEN?',colors.yellow)
+    text(2,3,screen.intent=='logout' and 'ALLE ABMELDEN?' or 'ALLE PLAETZE FREIGEBEN?',colors.yellow)
     text(2,4,'Chips bleiben gespeichert',colors.white)
     local left,right,width=menuColumns()
     local cashRow=inputButtons()
@@ -216,6 +243,7 @@ local function drawInput()
       local x,y,width=tableChoice(n)
       D.button(inputCanvas,x,y,width,'Tisch '..n,occupied(n) and colors.gray or colors.green)
     end
+    jokerButton()
     if ih>=16 then text(2,11,'Grau = belegt',colors.lightGray)
     elseif not screen.message then text(2,8,'Grau = belegt',colors.lightGray) end
     D.button(inputCanvas,iw-7,1,7,'ABBR',colors.red)
@@ -279,10 +307,32 @@ local function seatLabel(m,seat,stack,turn,flag,win)
   end
   D.rotatedText(m,x,y,w,h,label,rotation,turn and colors.yellow or colors.white,colors.green)
 end
+local function tableBackground(m)
+  D.clear(m,colors.green)
+  -- A wooden rail with a narrow gold inlay frames the green felt.
+  local horizontal=string.rep(string.char(131),tw)
+  D.text(m,1,1,horizontal,colors.yellow,colors.brown)
+  D.text(m,1,th,horizontal,colors.yellow,colors.brown)
+  D.text(m,1,2,horizontal,colors.orange,colors.brown)
+  D.text(m,1,th-1,horizontal,colors.orange,colors.brown)
+  for y=3,th-2 do
+    D.text(m,1,y,string.char(149),colors.yellow,colors.brown)
+    D.text(m,2,y,' ',colors.yellow,colors.brown)
+    D.text(m,tw-1,y,' ',colors.yellow,colors.brown)
+    D.text(m,tw,y,string.char(149),colors.yellow,colors.brown)
+  end
+  if wideTable then
+    -- Four ornaments stay clear of all cards, seats and touch buttons.
+    local positions={{8,5,1},{tw-19,5,2},{8,th-9,3},{tw-19,th-9,4}}
+    for _,v in ipairs(positions) do
+      D.tableOrnament(m,v[1],v[2],v[3])
+    end
+  end
+end
 local function drawTable()
   local tableMon=tableCanvas
-  D.clear(tableMon,colors.green)
-  D.text(tableMon,2,1,'TEXAS '..displayStreet(),colors.yellow,colors.green)
+  tableBackground(tableMon)
+  D.text(tableMon,2,1,'TEXAS '..displayStreet()..(state.jokerEnabled and ' JOKER' or ''),colors.yellow,colors.brown)
   if g then
     local pot='Pot: '..totalPot()..'  Blinds: '..CFG.smallBlind..'/'..CFG.bigBlind
     if wideTable then pot=pot:sub(1,math.max(1,math.floor(tw/2)-9)) end
@@ -296,7 +346,11 @@ local function drawTable()
     local x=math.floor((tw-boardWidth)/2)+1
     local y=math.floor((th-ch)/2)+1
     local board=visibleBoard()
-    for i=1,5 do D.bigCard(tableMon,x+(i-1)*(cw+gap),y,board[i],cw,ch) end
+    for i=1,5 do
+      local cardX=x+(i-1)*(cw+gap)
+      if flip and i==flip.current then D.flipCard(tableMon,cardX,y,g.board[i],cw,ch,flip.frame)
+      else D.bigCard(tableMon,cardX,y,board[i],cw,ch) end
+    end
     local live=0 for _,v in ipairs(g.players) do if not v.folded then live=live+1 end end
     for i,p in ipairs(g.players) do
       local stack=visibleStack(p,i)
@@ -328,6 +382,7 @@ local function drawTable()
       else
         if showCards then
           local function short(c)
+            if c.joker then return 'JOKER' end
             local r=({[14]='A',[13]='K',[12]='Q',[11]='J'})[c.rank] or tostring(c.rank)
             return r..string.char(c.suit+2)
           end
@@ -360,6 +415,21 @@ local function drawTable()
   tableButtons(tableMon)
 end
 local PROTO='texas-poker-v1'
+local function playAction(action,callAmount)
+  -- The speaker is attached to the right of the table computer and is optional.
+  pcall(function()
+    local found=peripheral.hasType and peripheral.hasType('right','speaker') or peripheral.getType('right')=='speaker'
+    if not found then return end
+    local speaker=peripheral.wrap('right')
+    if not speaker or not speaker.playNote then return end
+    local instrument,pitch
+    if action=='fold' then instrument,pitch='bass',7
+    elseif action=='raise' then instrument,pitch='pling',16
+    elseif action=='call' and callAmount==0 then instrument,pitch='hat',14
+    elseif action=='call' then instrument,pitch='harp',12 end
+    if instrument then speaker.playNote(instrument,1,pitch) end
+  end)
+end
 local function notifyLeft(p)
   rednet.send(p.client,{type='view',name=playerName(p),phase='Abgemeldet',board={},turn=false},PROTO)
 end
@@ -368,7 +438,7 @@ local function sendViews()
     local payload={type='view',name=playerName(p),stack=p.stack,phase=p.sittingOut and 'Pausiert' or (g and displayStreet() or 'Lobby'),board=visibleBoard(),turn=false}
     if g then
       for i,mapping in ipairs(g.seatMap) do if mapping==si then
-        local gp=g.players[i]; payload.cards=gp.cards; payload.stack=visibleStack(gp,i); payload.turn=not reveal and g.turn==i; payload.turnToken=tostring(state.seq)..':'..i; payload.bet=gp.bet; payload.call=math.max(0,g.current-gp.bet); payload.minRaise=g.current+g.minRaise; payload.current=g.current; payload.folded=gp.folded
+        local gp=g.players[i]; payload.cards=gp.cards; payload.stack=visibleStack(gp,i); payload.turn=not reveal and not flip and g.turn==i; payload.turnToken=tostring(state.seq)..':'..i; payload.bet=gp.bet; payload.call=math.max(0,g.current-gp.bet); payload.minRaise=g.current+g.minRaise; payload.current=g.current; payload.folded=gp.folded
         if g.street=='Ende' and not reveal then payload.results=g.results end
       end end
     end
@@ -389,13 +459,16 @@ local function settle()
   end
   state.game=g; save()
 end
+local function beginFlip(before,after)
+  if after>before then flip={current=before+1,last=after,frame=1,timer=os.startTimer(0.15)} end
+end
 local function beginReveal(before)
   if g.street~='Ende' or #g.board<=before then return end
   local steps={} for _,n in ipairs({3,4,5}) do if n>before and n<=#g.board then steps[#steps+1]=n end end
-  if #steps>0 then reveal={steps=steps,index=1,timer=os.startTimer(2)} end
+  if #steps>0 then reveal={steps=steps,index=1}; beginFlip(before,steps[1]) end
 end
 local function startHand()
-  if reveal then reset('Karten werden aufgedeckt'); return end
+  if reveal or flip then reset('Karten werden aufgedeckt'); return end
   if g and g.street~='Ende' then reset('Hand laeuft bereits'); return end
   local seats=active(); if #seats<2 then reset('Mindestens 2 Spieler mit Chips'); return end
   if #seats>4 then reset('Maximal 4 Spieler mit Chips'); return end
@@ -410,7 +483,7 @@ local function startHand()
     end
   end
   local ps={} for _,si in ipairs(seats) do ps[#ps+1]={name=playerName(state.players[si]),stack=state.players[si].stack} end
-  g=E.new(ps,button,CFG.smallBlind,CFG.bigBlind); g.seatMap=seats
+  g=E.new(ps,button,CFG.smallBlind,CFG.bigBlind,nil,state.jokerEnabled); g.seatMap=seats
   settle(); beginReveal(0); reset(reveal and 'Karten werden aufgedeckt' or (g.street=='Ende' and 'Hand beendet' or 'Hand gestartet'))
 end
 local function authenticate(pin)
@@ -457,9 +530,19 @@ local function inputTouch(x,y)
   if screen.mode=='idle' then
     local cashRow,startRow=inputButtons()
     local left,right,width=menuColumns()
-    if y==startRow and x>=2 and x<=math.min(19,iw-1) then startHand(); return end
     local isLeft=x>=left and x<left+width
     local isRight=x>=right and x<right+width
+    if y==jokerRow(false) and x>=2 and x<=math.min(18,iw-1) then
+      if reveal or (g and g.street~='Ende') then reset('Joker erst nach der Hand')
+      else state.jokerEnabled=not state.jokerEnabled; save(); reset(state.jokerEnabled and 'Joker eingeschaltet' or 'Joker ausgeschaltet') end
+      return
+    end
+    if y==startRow and isLeft then startHand(); return end
+    if y==startRow and isRight then
+      if reveal or (g and g.street~='Ende') then reset('Bitte Ende der Hand abwarten')
+      else screen={mode='reset_confirm',value='',intent='logout'} end
+      return
+    end
     if (y==cashRow or y==cashRow+1) and (isLeft or isRight) then
       if reveal or (g and g.street~='Ende') then reset(y==cashRow and 'Auszahlung erst nach der Hand' or 'Bitte Ende der Hand abwarten'); return end
       if y==cashRow then screen={mode='leave_wait',value='',intent=isRight and 'parked' or 'leave'}
@@ -478,11 +561,20 @@ local function inputTouch(x,y)
       for _,p in ipairs(state.parked) do assert(not seen[p.account],'Doppeltes altes Guthaben'); seen[p.account]=true end
       for _,p in ipairs(state.players) do assert(not seen[p.account],'Konto bereits im alten Guthaben'); seen[p.account]=true end
       local previous=state.players
-      for _,p in ipairs(previous) do if p.stack>0 then state.parked[#state.parked+1]={account=p.account,stack=p.stack} end end
+      for _,p in ipairs(previous) do if p.stack>0 then state.parked[#state.parked+1]={account=p.account,stack=p.stack,seat=tableNumber(p.client)} end end
       state.players={}; state.game=nil; g=nil; state.buttonAccount=nil; state.buttonIndex=nil
       save()
       for _,p in ipairs(previous) do notifyLeft(p) end
       reset('Plaetze frei; Chips gesichert')
+    end
+    return
+  end
+  if screen.mode=='leave_wait' then
+    if y==1 and x>=iw-7 then reset('Abgebrochen'); return end
+    local pages=math.max(1,math.ceil(#state.parked/3))
+    if y==8 and pages>1 then
+      if x>=2 and x<=6 then screen.page=math.max(1,(screen.page or 1)-1)
+      elseif x>=8 and x<=12 then screen.page=math.min(pages,(screen.page or 1)+1) end
     end
     return
   end
@@ -511,6 +603,9 @@ local function inputTouch(x,y)
   end
   if y==1 and x>=iw-7 then reset('Abgebrochen'); return end
   if screen.mode=='table' then
+    if y==jokerRow(true) and x>=2 and x<=math.min(18,iw-1) then
+      state.jokerEnabled=not state.jokerEnabled; save(); return
+    end
     for n=1,4 do
       local bx,by,width=tableChoice(n)
       if y==by and x>=bx and x<bx+width then
@@ -550,23 +645,35 @@ while true do
   elseif ev[1]=='rednet_message' and ev[4]==PROTO and type(ev[3])=='table' then
     local sender,msg=ev[2],ev[3]
     if msg.type=='hello' then sendPlayers=true end
-    if msg.type=='action' and g and g.turn and g.street~='Ende' then
+    if msg.type=='action' and g and g.turn and g.street~='Ende' and not flip and not reveal then
       local seat=g.turn; local p=state.players[g.seatMap[seat]]
       if p.client==sender and msg.turnToken==tostring(state.seq)..':'..seat then
         local before=#g.board
+        local callAmount=math.max(0,g.current-g.players[seat].bet)
         local ok,err=E.act(g,seat,msg.action,msg.target)
         if ok then
+          playAction(msg.action,callAmount)
           settle()
           beginReveal(before)
-          reset(reveal and 'Karten werden aufgedeckt' or (g.street=='Ende' and 'Hand beendet' or 'Diskette einlegen'))
+          if not reveal and #g.board>before then beginFlip(before,#g.board) end
+          reset((reveal or flip) and 'Karten werden aufgedeckt' or (g.street=='Ende' and 'Hand beendet' or 'Diskette einlegen'))
           dirty=true; sendPlayers=true
         else rednet.send(sender,{type='error',message=err},PROTO) end
       end
     end
+  elseif ev[1]=='timer' and flip and ev[2]==flip.timer then
+    flip.frame=flip.frame+1
+    if flip.frame>5 then
+      if flip.current<flip.last then flip.current=flip.current+1; flip.frame=1
+      else flip=nil; if reveal then reveal.timer=os.startTimer(2) else reset('Diskette einlegen') end end
+    end
+    if flip then flip.timer=os.startTimer(0.15) end
+    dirty=true; sendPlayers=true
   elseif ev[1]=='timer' and reveal and ev[2]==reveal.timer then
+    local before=reveal.steps[reveal.index]
     reveal.index=reveal.index+1
     if reveal.index>#reveal.steps then reveal=nil; reset('Hand beendet')
-    else reveal.timer=os.startTimer(2) end
+    else beginFlip(before,reveal.steps[reveal.index]) end
     dirty=true; sendPlayers=true
   elseif ev[1]=='timer' and autoStart and ev[2]==autoStart.timer then
     autoStart.remaining=autoStart.remaining-1

@@ -1,5 +1,5 @@
 -- Shared monitor drawing helpers. ComputerCraft font uses CP437 suit glyphs.
--- POKER_RELEASE=20261214-3
+-- POKER_RELEASE=20261215-3
 local D={}
 -- Render into memory and update only changed parts of each physical row.
 -- This avoids visibly clearing a monitor on every network or input event.
@@ -74,6 +74,13 @@ function D.card(m,x,y,c)
   if not c then
     for row=0,6 do D.text(m,x,y+row,'       ',colors.white,colors.blue) end
     D.text(m,x+1,y+1,':::::',colors.lightBlue,colors.blue); D.text(m,x+1,y+3,' POK ',colors.white,colors.blue); D.text(m,x+1,y+5,':::::',colors.lightBlue,colors.blue)
+    return
+  end
+  if c.joker then
+    for row=0,6 do D.text(m,x,y+row,'       ',colors.red,bg) end
+    D.text(m,x+1,y,'JOKER',colors.red,bg)
+    D.text(m,x+3,y+3,'*',colors.blue,bg)
+    D.text(m,x+1,y+6,'JOKER',colors.red,bg)
     return
   end
   local red=(c.suit<=2) and colors.red or colors.black
@@ -288,6 +295,30 @@ local function drawShape(image,shape,x,y,color,scale,invert)
     if shape[sy]:sub(sx,sx)=='1' then image.rect(x+col*scale,y+row*scale,scale,scale,color) end
   end end
 end
+function D.tableOrnament(m,x,y,suit)
+  local image=pixels(24,18,colors.green)
+  local function line(x1,y1,x2,y2,color)
+    local dx,dy=math.abs(x2-x1),math.abs(y2-y1)
+    local sx,sy=x1<x2 and 1 or -1,y1<y2 and 1 or -1
+    local err=dx-dy
+    while true do
+      image.set(x1,y1,color)
+      if x1==x2 and y1==y2 then break end
+      local e=2*err
+      if e>-dy then err=err-dy; x1=x1+sx end
+      if e<dx then err=err+dx; y1=y1+sy end
+    end
+  end
+  -- Gold diamond, curved flourishes and an inset playing-card suit.
+  local gold,highlight=colors.yellow,colors.orange
+  line(12,1,22,8,gold); line(22,8,12,16,gold)
+  line(12,16,1,8,gold); line(1,8,12,1,gold)
+  for _,p in ipairs({{0,2},{1,1},{2,1},{3,2},{0,15},{1,16},{2,16},{3,15},
+                      {20,2},{21,1},{22,1},{23,2},{20,15},{21,16},{22,16},{23,15},
+                      {5,3},{18,3},{5,14},{18,14}}) do image.set(p[1],p[2],highlight) end
+  drawShape(image,suits[suit],9,6,suit<=2 and colors.red or colors.black,1,false)
+  paintPixels(m,x,y,image)
+end
 local function cardImage(card,w,h,folded,compact)
   local image=pixels(w,h,colors.white)
   if not card then
@@ -297,6 +328,19 @@ local function cardImage(card,w,h,folded,compact)
     for y=2,h-3 do for x=2,w-3 do
       if (x+y)%6==0 or (x-y)%6==0 then image.set(x,y,accent) end
     end end
+    return image
+  end
+  if card.joker then
+    local star={'10101','01110','11111','01110','10101'}
+    drawShape(image,cornerRanks.J,1,2,colors.red,1,false)
+    drawShape(image,cornerRanks.J,w-6,h-9,colors.red,1,true)
+    drawShape(image,star,1,10,colors.blue,1,false)
+    drawShape(image,star,w-6,h-15,colors.blue,1,true)
+    if not compact and w>=20 and h>=26 then
+      local letters={J=font.J,O=font.O,K=font.K,E={'111','100','110','100','111'},R=font.R}
+      local label='JOKER'; local x=math.floor((w-19)/2); local y=math.floor((h-5)/2)
+      for i=1,#label do drawShape(image,letters[label:sub(i,i)],x+(i-1)*4,y,i%2==0 and colors.blue or colors.red,1,false) end
+    end
     return image
   end
   local ink=card.suit<=2 and colors.red or colors.black
@@ -363,6 +407,21 @@ function D.bigCard(m,x,y,c,w,h)
   if w<9 or h<9 then D.card(m,x,y,c); return end
   paintPixels(m,x,y,cardImage(c,w*2,h*3,false))
 end
+-- A turn in five frames: back, narrow back, edge, narrow face, face.
+function D.flipCard(m,x,y,c,w,h,frame)
+  if w<9 or h<9 then D.card(m,x,y,frame>=4 and c or nil); return end
+  local fullWidth,fullHeight=w*2,h*3
+  local widths={fullWidth,math.max(1,math.floor(fullWidth*0.55)),1,math.max(1,math.floor(fullWidth*0.55)),fullWidth}
+  local shown=math.max(1,math.min(5,frame))
+  local source=cardImage(shown>=4 and c or nil,fullWidth,fullHeight,false)
+  local image=pixels(fullWidth,fullHeight,colors.green)
+  local narrow=widths[shown]; local left=math.floor((fullWidth-narrow)/2)
+  for py=0,fullHeight-1 do for px=0,narrow-1 do
+    local from=math.floor(px*fullWidth/narrow)
+    image.set(left+px,py,source.data[py+1][from+1])
+  end end
+  paintPixels(m,x,y,image)
+end
 -- Rotate the actual square subpixels, rather than rotating character cells.
 function D.seatCard(m,x,y,c,rotation,folded)
   rotation=rotation or 0
@@ -380,6 +439,7 @@ function D.seatCard(m,x,y,c,rotation,folded)
   paintPixels(m,x,y,result)
 end
 function D.cardName(c)
+  if c.joker then return 'Joker' end
   local rank=({[14]='A',[13]='K',[12]='Q',[11]='J'})[c.rank] or tostring(c.rank)
   return rank..' '..suitName[c.suit]
 end

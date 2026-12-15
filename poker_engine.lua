@@ -1,5 +1,5 @@
 -- Texas Hold'em rules engine. Amounts are non-negative integer chips.
--- POKER_RELEASE=20261215-1
+-- POKER_RELEASE=20261215-2
 local M = {}
 local names = {'High Card','Paar','Zwei Paare','Drilling','Strasse','Flush','Full House','Vierling','Straight Flush'}
 local function copy(t) local r={} for i,v in ipairs(t) do r[i]=v end return r end
@@ -31,11 +31,29 @@ function M.five(cs)
   if groups[1][1]==2 then local v={1,groups[1][2]}; for i=2,#groups do v[#v+1]=groups[i][2] end; return v end
   local v={0}; for _,r in ipairs(ranks) do v[#v+1]=r end; return v
 end
+local function bestFive(hand)
+  local jokerIndex,used=nil,{}
+  for i,c in ipairs(hand) do
+    if c.joker then assert(not jokerIndex,'at most one joker'); jokerIndex=i
+    else used[c.suit..':'..c.rank]=true end
+  end
+  if not jokerIndex then return M.five(hand) end
+  local best,original=nil,hand[jokerIndex]
+  for suit=1,4 do for rank=2,14 do
+    if not used[suit..':'..rank] then
+      hand[jokerIndex]={rank=rank,suit=suit}
+      local score=M.five(hand)
+      if not best or cmp(score,best)>0 then best=score end
+    end
+  end end
+  hand[jokerIndex]=original
+  return best
+end
 function M.best(cards)
   assert(#cards>=5 and #cards<=7,'five to seven cards required')
   local best
   for a=1,#cards-4 do for b=a+1,#cards-3 do for c=b+1,#cards-2 do for d=c+1,#cards-1 do for e=d+1,#cards do
-    local s=M.five({cards[a],cards[b],cards[c],cards[d],cards[e]})
+    local s=bestFive({cards[a],cards[b],cards[c],cards[d],cards[e]})
     if not best or cmp(s,best)>0 then best=s end
   end end end end end
   return best, names[best[1]+1]
@@ -48,8 +66,9 @@ local function canAct(p) return not p.folded and p.stack>0 end
 local function liveCount(g) local n=0 for _,p in ipairs(g.players) do if live(p) then n=n+1 end end return n end
 local function actCount(g) local n=0 for _,p in ipairs(g.players) do if canAct(p) then n=n+1 end end return n end
 local function pay(p,n) n=math.min(p.stack,n); p.stack=p.stack-n; p.bet=p.bet+n; p.total=p.total+n end
-local function deck()
+local function deck(jokers)
   local d={} for s=1,4 do for r=2,14 do d[#d+1]={rank=r,suit=s} end end
+  if jokers then d[#d+1]={joker=true} end
   for i=#d,2,-1 do local j=math.random(i); d[i],d[j]=d[j],d[i] end
   return d
 end
@@ -108,9 +127,9 @@ local function advance(g)
     else finish(g); return end
   end
 end
-function M.new(players,button,sb,bb,fixedDeck)
+function M.new(players,button,sb,bb,fixedDeck,jokers)
   assert(#players>=2 and #players<=4 and sb>=1 and bb>=sb and bb%1==0 and sb%1==0)
-  local g={players={},button=button,sb=sb,bb=bb,board={},deck=fixedDeck or deck(),street='Preflop',current=bb,minRaise=bb}
+  local g={players={},button=button,sb=sb,bb=bb,board={},deck=fixedDeck or deck(jokers),jokerEnabled=not not jokers,street='Preflop',current=bb,minRaise=bb}
   assert(button>=1 and button<=#players)
   for i,p in ipairs(players) do assert(p.stack>0 and p.stack%1==0); g.players[i]={name=p.name,stack=p.stack,cards={},bet=0,total=0,acted=false,actedAt=0,folded=false} end
   local sbSeat=#players==2 and button or nextSeat(g,button,live)

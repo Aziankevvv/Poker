@@ -1,5 +1,5 @@
 -- Nur nach manueller Pruefung der betreffenden Buchung auf dem Bankserver ausfuehren.
--- POKER_RELEASE=20261214-1
+-- POKER_RELEASE=20261215-2
 local function slot(n)
   local name='poker_state_'..n; if not fs.exists(name) then return nil end
   local f=assert(fs.open(name,'r')); local raw=f.readAll(); f.close()
@@ -22,11 +22,13 @@ if answer=='JA' then
   if p.kind=='wit' then
     assert(#state.players<4,'Tisch voll; manuelle Klaerung erforderlich')
     for _,v in ipairs(state.players) do assert(v.account~=p.account and v.client~=p.client,'Konto oder Computer bereits belegt') end
+    for _,v in ipairs(state.parked or {}) do assert(v.account~=p.account,'Konto hat altes Guthaben; manuelle Klaerung erforderlich') end
     state.players[#state.players+1]={account=p.account,client=p.client,stack=p.amount,name=p.name or 'S'..p.account}
   elseif p.kind=='dep' then
-    assert(state.players[p.index] and state.players[p.index].account==p.account and state.players[p.index].stack==p.amount,'Spielerstand stimmt nicht; manuelle Klaerung erforderlich')
-    if state.buttonIndex and p.index<=state.buttonIndex then state.buttonIndex=state.buttonIndex-1 end
-    table.remove(state.players,p.index)
+    local records=p.parked and state.parked or state.players
+    assert(records and records[p.index] and records[p.index].account==p.account and records[p.index].stack==p.amount,'Spielerstand stimmt nicht; manuelle Klaerung erforderlich')
+    if not p.parked and state.buttonIndex and p.index<=state.buttonIndex then state.buttonIndex=state.buttonIndex-1 end
+    table.remove(records,p.index)
   else error('Unbekannter Buchungstyp') end
   state.game=nil
 end
