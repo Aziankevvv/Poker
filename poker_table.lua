@@ -1,5 +1,5 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261215-5
+-- POKER_RELEASE=20261215-6
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
@@ -7,17 +7,17 @@ local PLAYER_MODEM='bottom'
 local PLAYER_COMPUTERS={6841,6842,6843,6844}
 local E=require('poker_engine')
 local D=require('poker_draw')
-local tableMon=assert(peripheral.wrap(CFG.tableMonitor),'Tischmonitor nicht gefunden')
-local input=assert(peripheral.wrap(CFG.inputMonitor),'Eingabemonitor nicht gefunden')
-assert(peripheral.getType(CFG.tableMonitor)=='monitor' and peripheral.getType(CFG.inputMonitor)=='monitor','Zwei Monitore erforderlich')
-assert(CFG.tableMonitor~=CFG.inputMonitor,'Monitore muessen verschieden sein')
-assert(peripheral.getType(CFG.drive)=='drive','Diskettenlaufwerk nicht gefunden')
+local tableMon=assert(peripheral.wrap(CFG.tableMonitor),'Table monitor not found')
+local input=assert(peripheral.wrap(CFG.inputMonitor),'Input monitor not found')
+assert(peripheral.getType(CFG.tableMonitor)=='monitor' and peripheral.getType(CFG.inputMonitor)=='monitor','Two monitors required')
+assert(CFG.tableMonitor~=CFG.inputMonitor,'Monitors must be different')
+assert(peripheral.getType(CFG.drive)=='drive','Disk drive not found')
 local function isModem(name)
   if peripheral.hasType then return peripheral.hasType(name,'modem') end
   return peripheral.getType(name)=='modem'
 end
-assert(isModem(CFG.modem),'Bank-Modem nicht gefunden')
-assert(isModem(PLAYER_MODEM),'Spieler-Modem nicht gefunden')
+assert(isModem(CFG.modem),'Bank modem not found')
+assert(isModem(PLAYER_MODEM),'Player modem not found')
 rednet.open(CFG.modem)
 if PLAYER_MODEM~=CFG.modem then rednet.open(PLAYER_MODEM) end
 -- Reserve space around the board for all four seats when possible.
@@ -30,8 +30,8 @@ if not wideTable then
 end
 input.setTextScale(0.5)
 local iw,ih=input.getSize()
-assert(tw>=39 and th>=19,'Tischmonitor mindestens 39 x 19 Zeichen bei Textskalierung 0.5 erforderlich')
-assert(iw>=24 and ih>=16,'Eingabemonitor mindestens 24 x 16 Zeichen bei Textskalierung 0.5 erforderlich')
+assert(tw>=39 and th>=19,'Table monitor needs 39 x 19 characters at scale 0.5')
+assert(iw>=24 and ih>=16,'Input monitor needs 24 x 16 characters at scale 0.5')
 -- Keep one text scale for every input screen: switching scales clears a monitor.
 input.setTextScale(1)
 local pinW,pinH=input.getSize()
@@ -47,13 +47,13 @@ local function readSlot(n)
 end
 local a,b=readSlot(0),readSlot(1)
 if not a and not b and (fs.exists(STATE..'0') or fs.exists(STATE..'1')) then
-  error('Spielstand beschaedigt. Nicht neu beginnen; Dateien sichern und untersuchen.')
+  error('Save corrupted. Do not start over; back up and inspect files.')
 end
 local state=(a and b and (a.seq>b.seq and a or b)) or a or b or {seq=0,players={},buttonAccount=nil}
 state.parked=state.parked or {}
 local function save()
   state.seq=state.seq+1
-  local f=assert(fs.open(STATE..(state.seq%2),'w'),'Spielstand kann nicht gespeichert werden')
+  local f=assert(fs.open(STATE..(state.seq%2),'w'),'Could not save game state')
   f.write(textutils.serialize(state)); f.close()
 end
 local function removePlayer(index)
@@ -66,7 +66,7 @@ local function tableNumber(client)
 end
 local function playerName(p)
   local n=tableNumber(p.client)
-  return n and ('Tisch '..n) or p.name
+  return n and ('Table '..n) or p.name
 end
 local function occupied(n)
   for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then return true end end
@@ -77,11 +77,11 @@ local function applyPending()
   if p.kind=='wit' then state.players[#state.players+1]={account=p.account,client=p.client,stack=p.amount,name=p.name or 'S'..p.account}
   elseif p.kind=='dep' then
     if p.parked then
-      local old=assert(state.parked[p.index],'Altes Guthaben nicht gefunden')
-      assert(old.account==p.account and old.stack==p.amount,'Altes Guthaben stimmt nicht')
+      local old=assert(state.parked[p.index],'Saved balance not found')
+      assert(old.account==p.account and old.stack==p.amount,'Saved balance does not match')
       table.remove(state.parked,p.index)
     else removePlayer(p.index) end
-  else error('Unbekannter Buchungstyp') end
+  else error('Unknown transaction type') end
   state.game=nil; state.pending=nil; save()
 end
 local function request(kind,account,amount,pin,metadata)
@@ -99,15 +99,15 @@ local function request(kind,account,amount,pin,metadata)
     end
     if not sender then break end
   end
-  if kind~='bal' then error('BANKANTWORT UNKLAR. NICHT WIEDERHOLEN. Siehe README Wiederherstellung.') end
-  return false,'Bank nicht erreichbar'
+  if kind~='bal' then error('BANK RESPONSE UNKNOWN. DO NOT RETRY. See README recovery.') end
+  return false,'Bank unavailable'
 end
-if state.pending then error('OFFENE BANKBUCHUNG. NICHT WIEDERHOLEN. Siehe README Wiederherstellung.') end
+if state.pending then error('PENDING BANK TRANSACTION. DO NOT RETRY. See README recovery.') end
 local g=state.game
 local reveal=nil
 local flip=nil
 local function displayStreet()
-  if not reveal then return g and g.street or 'WARTEN' end
+  if not reveal then return not g and 'WAITING' or (g.street=='Ende' and 'Finished' or g.street) end
   return ({[3]='Flop',[4]='Turn',[5]='River'})[reveal.steps[reveal.index]]
 end
 local function visibleBoard()
@@ -122,10 +122,10 @@ local function visibleStack(p,i)
   if reveal then for _,r in ipairs(g.results) do if r.player==i then value=value-r.amount end end end
   return value
 end
-local screen={mode='idle',value='',notice='Diskette einlegen'}
+local screen={mode='idle',value='',notice='Insert disk'}
 local autoStart=nil
 local AUTO_DELAY=15
-local function reset(notice) screen={mode='idle',value='',notice=notice or 'Diskette einlegen'} end
+local function reset(notice) screen={mode='idle',value='',notice=notice or 'Insert disk'} end
 local function syncAutoStart()
   local ready=screen.mode=='idle' and not reveal and not flip and (not g or g.street=='Ende') and #active()>=2
   if not ready then
@@ -160,10 +160,20 @@ local function jokerRow(inSelection)
 end
 local function jokerButton()
   local width=math.min(17,iw-2)
-  D.button(inputCanvas,2,jokerRow(screen.mode=='table'),width,state.jokerEnabled and 'JOKER: EIN' or 'JOKER: AUS',state.jokerEnabled and colors.orange or colors.gray)
+  D.button(inputCanvas,2,jokerRow(screen.mode=='table'),width,state.jokerEnabled and 'JOKER: ON' or 'JOKER: OFF',state.jokerEnabled and colors.orange or colors.gray)
 end
 local function drawInput()
   D.clear(inputCanvas,colors.black)
+  if g and (g.street~='Ende' or reveal) then
+    text(2,1,'TEXAS HOLD EM',colors.yellow)
+    text(2,3,'GAME IN PROGRESS',colors.yellow)
+    text(2,4,'Round: '..displayStreet(),colors.white)
+    local pot=0 for _,p in ipairs(g.players) do pot=pot+p.total end
+    text(2,5,'Pot: '..pot,colors.white)
+    text(2,7,'Use player screens',colors.lightGray)
+    text(2,8,'Menu after hand',colors.lightGray)
+    return
+  end
   if screen.mode=='pin' or screen.mode=='buyin' then
     local title=screen.mode=='pin' and 'PIN MAX 5' or ('T'..screen.tableNumber..' BUY-IN')
     text(2,1,title,colors.yellow)
@@ -178,75 +188,75 @@ local function drawInput()
   end
   text(2,1,ih>=16 and 'TEXAS HOLD EM' or 'POKER',colors.yellow)
   if screen.mode=='idle' then
-    if autoStart then text(2,2,'Naechste Hand: '..autoStart.remaining..'s',colors.yellow) end
+    if autoStart then text(2,2,'Next hand: '..autoStart.remaining..'s',colors.yellow) end
     text(2,3,screen.notice,colors.lightGray)
     jokerButton()
-    text(2,ih>=16 and 7 or 4,'Angemeldet: '..#state.players..' / 4')
+    text(2,ih>=16 and 7 or 4,'Players: '..#state.players..' / 4')
     local cashRow,startRow=inputButtons()
     local left,right,width=menuColumns()
-    D.button(inputCanvas,left,cashRow,width,width<11 and 'AUSZAHL' or 'AUSZAHLEN',colors.blue)
-    D.button(inputCanvas,right,cashRow,width,width<11 and 'ALT-GUT' or 'ALTE CHIPS',colors.blue)
-    D.button(inputCanvas,left,cashRow+1,width,width<11 and 'PAUSE' or 'AUSSETZEN',colors.gray)
+    D.button(inputCanvas,left,cashRow,width,width<11 and 'CASH' or 'CASH OUT',colors.blue)
+    D.button(inputCanvas,right,cashRow,width,width<11 and 'OLD' or 'OLD CHIPS',colors.blue)
+    D.button(inputCanvas,left,cashRow+1,width,width<11 and 'PAUSE' or 'SIT OUT',colors.gray)
     D.button(inputCanvas,right,cashRow+1,width,'RESET',colors.red)
     D.button(inputCanvas,left,startRow,width,'START',colors.green)
-    D.button(inputCanvas,right,startRow,width,width<11 and 'ALLE' or 'ALLE RAUS',colors.red)
+    D.button(inputCanvas,right,startRow,width,width<11 and 'LOGOUT' or 'ALL OUT',colors.red)
     return
   end
   if screen.mode=='leave_wait' then
     if #state.parked>0 then
       local pages=math.ceil(#state.parked/3)
       local page=math.max(1,math.min(screen.page or 1,pages))
-      text(2,2,'Offen: '..#state.parked..'  S'..page..'/'..pages,colors.yellow)
+      text(2,2,'Pending: '..#state.parked..'  S'..page..'/'..pages,colors.yellow)
       for i=1,3 do
         local p=state.parked[(page-1)*3+i]
-        if p then text(2,i+2,(p.seat and ('Tisch '..p.seat) or 'Karte')..' #'..tostring(p.account),colors.white) end
+        if p then text(2,i+2,(p.seat and ('Table '..p.seat) or 'Disk')..' #'..tostring(p.account),colors.white) end
       end
-      text(2,6,'Diskette einlegen')
-      text(2,7,'Dann PIN eingeben')
+      text(2,6,'Insert disk')
+      text(2,7,'Enter PIN')
       if pages>1 then
         D.button(inputCanvas,2,8,5,'<',colors.gray)
         D.button(inputCanvas,8,8,5,'>',colors.gray)
       end
     else
-      text(2,3,screen.intent=='parked' and 'ALTE CHIPS AUSZAHLEN' or 'AUSZAHLEN / VERLASSEN',colors.yellow)
-      text(2,5,'Bankdiskette einlegen')
-      text(2,7,'Dann PIN eingeben')
-      text(2,9,'Chips gehen aufs Konto',colors.lightGray)
+      text(2,3,screen.intent=='parked' and 'OLD BALANCE' or 'CASH OUT / LEAVE',colors.yellow)
+      text(2,5,'Insert bank disk')
+      text(2,7,'Enter PIN')
+      text(2,9,'Chips go to account',colors.lightGray)
     end
-    D.button(inputCanvas,iw-7,1,7,'ABBR',colors.red)
+    D.button(inputCanvas,iw-7,1,7,'BACK',colors.red)
     return
   end
   if screen.mode=='reset_confirm' then
-    text(2,3,screen.intent=='logout' and 'ALLE ABMELDEN?' or 'ALLE PLAETZE FREIGEBEN?',colors.yellow)
-    text(2,4,'Chips bleiben gespeichert',colors.white)
+    text(2,3,screen.intent=='logout' and 'LOG OUT ALL?' or 'RESET ALL SEATS?',colors.yellow)
+    text(2,4,'Chips remain saved',colors.white)
     local left,right,width=menuColumns()
     local cashRow=inputButtons()
-    D.button(inputCanvas,left,cashRow,width,'RESET JA',colors.red)
-    D.button(inputCanvas,right,cashRow,width,'ABBR',colors.gray)
+    D.button(inputCanvas,left,cashRow,width,'YES',colors.red)
+    D.button(inputCanvas,right,cashRow,width,'BACK',colors.gray)
     return
   end
   if screen.mode=='pause' then
-    text(2,3,'Tisch aussetzen / aktiv:',colors.yellow)
+    text(2,3,'Select seat to toggle:',colors.yellow)
     for n=1,4 do
       local x,y,width=tableChoice(n)
       local person
       for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then person=p end end
-      D.button(inputCanvas,x,y,width,'Tisch '..n,not person and colors.gray or (person.sittingOut and colors.orange or colors.green))
+      D.button(inputCanvas,x,y,width,width<9 and ('T'..n) or ('Table '..n),not person and colors.gray or (person.sittingOut and colors.orange or colors.green))
     end
-    D.button(inputCanvas,iw-7,1,7,'ABBR',colors.red)
+    D.button(inputCanvas,iw-7,1,7,'BACK',colors.red)
     return
   end
   if screen.mode=='table' then
-    text(2,3,'Tisch auswaehlen:',colors.yellow)
+    text(2,3,'Choose a table:',colors.yellow)
     if screen.message then text(2,ih>=16 and 5 or 8,screen.message,colors.red) end
     for n=1,4 do
       local x,y,width=tableChoice(n)
-      D.button(inputCanvas,x,y,width,'Tisch '..n,occupied(n) and colors.gray or colors.green)
+      D.button(inputCanvas,x,y,width,width<9 and ('T'..n) or ('Table '..n),occupied(n) and colors.gray or colors.green)
     end
     jokerButton()
-    if ih>=16 then text(2,11,'Grau = belegt',colors.lightGray)
-    elseif not screen.message then text(2,8,'Grau = belegt',colors.lightGray) end
-    D.button(inputCanvas,iw-7,1,7,'ABBR',colors.red)
+    if ih>=16 then text(2,11,'Gray = occupied',colors.lightGray)
+    elseif not screen.message then text(2,8,'Gray = occupied',colors.lightGray) end
+    D.button(inputCanvas,iw-7,1,7,'BACK',colors.red)
     return
   end
 end
@@ -285,7 +295,7 @@ local function seatLabel(m,seat,stack,turn,flag,win)
     local rotation=seat==3 and 180 or 0
     local maxLength=math.floor((width*2+1)/4)
     local prefix=turn and '>' or ''
-    local label=prefix..'TISCH '..seat..' $'..stackText
+    local label=prefix..'TABLE '..seat..' $'..stackText
     if #label>maxLength then label=prefix..'T'..seat..' $'..stackText end
     local winnings=win>0 and (' +'..string.format('%.0f',win)) or ''
     for _,extra in ipairs({flag or '',winnings}) do
@@ -300,7 +310,7 @@ local function seatLabel(m,seat,stack,turn,flag,win)
   local pixelsAvailable=(rotation==90 or rotation==270) and h*3 or w*2
   local maxLength=math.floor((pixelsAvailable+1)/4)
   local prefix=turn and '>' or ''
-  local label=prefix..'TISCH '..seat..' $'..stackText
+  local label=prefix..'TABLE '..seat..' $'..stackText
   if #label>maxLength then label=prefix..'T'..seat..' $'..stackText end
   for _,extra in ipairs({flag or '',win>0 and (' +'..string.format('%.0f',win)) or ''}) do
     if extra~='' and #label+#extra<=maxLength then label=label..extra end
@@ -309,6 +319,10 @@ local function seatLabel(m,seat,stack,turn,flag,win)
 end
 local function tableBackground(m)
   D.clear(m,colors.green)
+  -- Dotted diamond-shaped seams on the felt.
+  if wideTable then
+    D.diamondTiles(m,3,3,tw-4,th-4)
+  end
   -- A wooden rail with a narrow gold inlay frames the green felt.
   local horizontal=string.rep(string.char(131),tw)
   D.text(m,1,1,horizontal,colors.yellow,colors.brown)
@@ -390,7 +404,7 @@ local function drawTable()
         end
         local win=0
         if g.street=='Ende' and not reveal then for _,r in ipairs(g.results) do if r.player==i then win=win+r.amount end end end
-        D.text(tableMon,2,th-#g.players+i-2,marker..name..' $'..stack..' E:'..p.bet..' '..flag..revealed..(win>0 and (' +'..win) or ''),colors.white,colors.green)
+        D.text(tableMon,2,th-#g.players+i-2,marker..name..' $'..stack..' BET:'..p.bet..' '..flag..revealed..(win>0 and (' +'..win) or ''),colors.white,colors.green)
       end
     end
     -- Seats sitting out are not in the current hand but remain reserved.
@@ -403,15 +417,15 @@ local function drawTable()
       end
     end
   else
-    D.text(tableMon,2,4,'2 bis 4 Spieler anmelden',colors.white,colors.green)
+    D.text(tableMon,2,4,'Register 2 to 4 players',colors.white,colors.green)
     for i,p in ipairs(state.players) do
       local seat=tableNumber(p.client)
       if wideTable and seat then seatLabel(tableMon,seat,p.stack,false,p.sittingOut and ' SIT' or '',0)
       else D.text(tableMon,2,5+i,playerName(p)..'   Chips '..p.stack,colors.white,colors.green) end
     end
   end
-  if autoStart then D.text(tableMon,2,2,'Naechste Hand: '..autoStart.remaining..'s',colors.yellow,colors.green)
-  elseif screen.notice and screen.notice~='Diskette einlegen' then D.text(tableMon,2,2,screen.notice,colors.lightGray,colors.green) end
+  if autoStart then D.text(tableMon,2,2,'Next hand: '..autoStart.remaining..'s',colors.yellow,colors.green)
+  elseif screen.notice and screen.notice~='Insert disk' then D.text(tableMon,2,2,screen.notice,colors.lightGray,colors.green) end
   tableButtons(tableMon)
 end
 local PROTO='texas-poker-v1'
@@ -431,11 +445,11 @@ local function playAction(action,callAmount)
   end)
 end
 local function notifyLeft(p)
-  rednet.send(p.client,{type='view',name=playerName(p),phase='Abgemeldet',board={},turn=false},PROTO)
+  rednet.send(p.client,{type='view',name=playerName(p),phase='Logged out',board={},turn=false},PROTO)
 end
 local function sendViews()
   for si,p in ipairs(state.players) do
-    local payload={type='view',name=playerName(p),stack=p.stack,phase=p.sittingOut and 'Pausiert' or (g and displayStreet() or 'Lobby'),board=visibleBoard(),turn=false}
+    local payload={type='view',name=playerName(p),stack=p.stack,phase=p.sittingOut and 'Sitting out' or (g and displayStreet() or 'Lobby'),board=visibleBoard(),turn=false}
     if g then
       for i,mapping in ipairs(g.seatMap) do if mapping==si then
         local gp=g.players[i]; payload.cards=gp.cards; payload.stack=visibleStack(gp,i); payload.turn=not reveal and not flip and g.turn==i; payload.turnToken=tostring(state.seq)..':'..i; payload.bet=gp.bet; payload.call=math.max(0,g.current-gp.bet); payload.minRaise=g.current+g.minRaise; payload.current=g.current; payload.folded=gp.folded
@@ -468,10 +482,10 @@ local function beginReveal(before)
   if #steps>0 then reveal={steps=steps,index=1}; beginFlip(before,steps[1]) end
 end
 local function startHand()
-  if reveal or flip then reset('Karten werden aufgedeckt'); return end
-  if g and g.street~='Ende' then reset('Hand laeuft bereits'); return end
-  local seats=active(); if #seats<2 then reset('Mindestens 2 Spieler mit Chips'); return end
-  if #seats>4 then reset('Maximal 4 Spieler mit Chips'); return end
+  if reveal or flip then reset('Dealing cards'); return end
+  if g and g.street~='Ende' then reset('Hand in progress'); return end
+  local seats=active(); if #seats<2 then reset('Need 2 players with chips'); return end
+  if #seats>4 then reset('Maximum 4 players'); return end
   local button=1
   if state.buttonAccount then
     local prev
@@ -484,7 +498,7 @@ local function startHand()
   end
   local ps={} for _,si in ipairs(seats) do ps[#ps+1]={name=playerName(state.players[si]),stack=state.players[si].stack} end
   g=E.new(ps,button,CFG.smallBlind,CFG.bigBlind,nil,state.jokerEnabled); g.seatMap=seats
-  settle(); beginReveal(0); reset(reveal and 'Karten werden aufgedeckt' or (g.street=='Ende' and 'Hand beendet' or 'Hand gestartet'))
+  settle(); beginReveal(0); reset(reveal and 'Dealing cards' or (g.street=='Ende' and 'Hand finished' or 'Hand started'))
 end
 local function authenticate(pin)
   local ok,res=request('bal',screen.account,nil,pin,{})
@@ -493,58 +507,59 @@ local function authenticate(pin)
   for i,p in ipairs(state.players) do if p.account==screen.account then index=i end end
   local parkedIndex
   for i,p in ipairs(state.parked) do if p.account==screen.account then parkedIndex=i end end
-  assert(not (index and parkedIndex),'Konto gleichzeitig am Tisch und im alten Guthaben')
-  if screen.intent=='parked' and not parkedIndex then reset('Kein altes Guthaben'); return end
+  assert(not (index and parkedIndex),'Account exists in both table and saved balances')
+  if screen.intent=='parked' and not parkedIndex then reset('No saved balance'); return end
   if parkedIndex then
-    if g and g.street~='Ende' then reset('Auszahlung erst nach der Hand'); return end
+    if g and g.street~='Ende' then reset('Cash out after hand'); return end
     local old=state.parked[parkedIndex]
-    if old.stack==0 then table.remove(state.parked,parkedIndex); save(); reset('Altes Guthaben ist leer'); return end
+    if old.stack==0 then table.remove(state.parked,parkedIndex); save(); reset('Saved balance is empty'); return end
     local worked,why=request('dep',old.account,old.stack,pin,{index=parkedIndex,parked=true})
-    if worked then state.game=nil; g=nil; save(); reset('Alte Chips ausgezahlt') else reset('Bank: '..tostring(why)) end
+    if worked then state.game=nil; g=nil; save(); reset('Saved chips paid out') else reset('Bank: '..tostring(why)) end
     return
   end
   if index then
-    if g and g.street~='Ende' then reset('Auszahlung erst nach der Hand'); return end
+    if g and g.street~='Ende' then reset('Cash out after hand'); return end
     local p=state.players[index]
-    if p.stack==0 then removePlayer(index); state.game=nil; g=nil; save(); notifyLeft(p); reset('Spieler abgemeldet'); return end
+    if p.stack==0 then removePlayer(index); state.game=nil; g=nil; save(); notifyLeft(p); reset('Player logged out'); return end
     local worked,why=request('dep',p.account,p.stack,pin,{index=index})
-    if worked then state.game=nil; g=nil; save(); notifyLeft(p); reset('Auszahlung erfolgt') else reset('Bank: '..tostring(why)) end
+    if worked then state.game=nil; g=nil; save(); notifyLeft(p); reset('Cash out complete') else reset('Bank: '..tostring(why)) end
   else
-    if screen.intent=='leave' then reset('Konto nicht angemeldet'); return end
-    if g and g.street~='Ende' then reset('Anmeldung erst nach der Hand'); return end
-    if #state.players>=4 then reset('Tisch ist voll'); return end
+    if screen.intent=='leave' then reset('Account not registered'); return end
+    if g and g.street~='Ende' then reset('Register after hand'); return end
+    if #state.players>=4 then reset('Table is full'); return end
     screen.mode='table'; screen.value=''; screen.pin=pin; screen.balance=tonumber(res)
   end
 end
 local function confirm()
   local v=screen.value; screen.value=''
-  if screen.mode=='pin' then if #v==0 then screen.message='PIN fehlt' else authenticate(v) end
+  if screen.mode=='pin' then if #v==0 then screen.message='Enter PIN' else authenticate(v) end
   elseif screen.mode=='buyin' then
     local n=tonumber(v)
-    if not n or n%1~=0 or n<CFG.bigBlind or (screen.balance and n>screen.balance) then screen.message='Betrag pruefen (mind. BB)'; return end
-    local ok,res=request('wit',screen.account,n,screen.pin,{client=screen.client,name='Tisch '..screen.tableNumber})
-    if ok then state.game=nil; g=nil; save(); reset('Spieler angemeldet') else reset('Bank: '..tostring(res)) end
+    if not n or n%1~=0 or n<CFG.bigBlind or (screen.balance and n>screen.balance) then screen.message='Check amount (min BB)'; return end
+    local ok,res=request('wit',screen.account,n,screen.pin,{client=screen.client,name='Table '..screen.tableNumber})
+    if ok then state.game=nil; g=nil; save(); reset('Player registered') else reset('Bank: '..tostring(res)) end
   end
 end
 local function inputTouch(x,y)
+  if g and (g.street~='Ende' or reveal) then return end
   if screen.mode=='idle' then
     local cashRow,startRow=inputButtons()
     local left,right,width=menuColumns()
     local isLeft=x>=left and x<left+width
     local isRight=x>=right and x<right+width
     if y==jokerRow(false) and x>=2 and x<=math.min(18,iw-1) then
-      if reveal or (g and g.street~='Ende') then reset('Joker erst nach der Hand')
-      else state.jokerEnabled=not state.jokerEnabled; save(); reset(state.jokerEnabled and 'Joker eingeschaltet' or 'Joker ausgeschaltet') end
+      if reveal or (g and g.street~='Ende') then reset('Change joker after hand')
+      else state.jokerEnabled=not state.jokerEnabled; save(); reset(state.jokerEnabled and 'Joker enabled' or 'Joker disabled') end
       return
     end
     if y==startRow and isLeft then startHand(); return end
     if y==startRow and isRight then
-      if reveal or (g and g.street~='Ende') then reset('Bitte Ende der Hand abwarten')
+      if reveal or (g and g.street~='Ende') then reset('Wait until hand ends')
       else screen={mode='reset_confirm',value='',intent='logout'} end
       return
     end
     if (y==cashRow or y==cashRow+1) and (isLeft or isRight) then
-      if reveal or (g and g.street~='Ende') then reset(y==cashRow and 'Auszahlung erst nach der Hand' or 'Bitte Ende der Hand abwarten'); return end
+      if reveal or (g and g.street~='Ende') then reset(y==cashRow and 'Cash out after hand' or 'Wait until hand ends'); return end
       if y==cashRow then screen={mode='leave_wait',value='',intent=isRight and 'parked' or 'leave'}
       elseif isLeft then screen={mode='pause',value=''}
       else screen={mode='reset_confirm',value=''} end
@@ -554,23 +569,23 @@ local function inputTouch(x,y)
   if screen.mode=='reset_confirm' then
     local row=inputButtons()
     local left,right,width=menuColumns()
-    if y==row and x>=right and x<right+width then reset('Abgebrochen'); return end
+    if y==row and x>=right and x<right+width then reset('Cancelled'); return end
     if y==row and x>=left and x<left+width then
       -- No bank transaction occurs: retain each account's chips until it authenticates.
       local seen={}
-      for _,p in ipairs(state.parked) do assert(not seen[p.account],'Doppeltes altes Guthaben'); seen[p.account]=true end
-      for _,p in ipairs(state.players) do assert(not seen[p.account],'Konto bereits im alten Guthaben'); seen[p.account]=true end
+      for _,p in ipairs(state.parked) do assert(not seen[p.account],'Duplicate saved balance'); seen[p.account]=true end
+      for _,p in ipairs(state.players) do assert(not seen[p.account],'Account already has saved balance'); seen[p.account]=true end
       local previous=state.players
       for _,p in ipairs(previous) do if p.stack>0 then state.parked[#state.parked+1]={account=p.account,stack=p.stack,seat=tableNumber(p.client)} end end
       state.players={}; state.game=nil; g=nil; state.buttonAccount=nil; state.buttonIndex=nil
       save()
       for _,p in ipairs(previous) do notifyLeft(p) end
-      reset('Plaetze frei; Chips gesichert')
+      reset('Seats free; chips saved')
     end
     return
   end
   if screen.mode=='leave_wait' then
-    if y==1 and x>=iw-7 then reset('Abgebrochen'); return end
+    if y==1 and x>=iw-7 then reset('Cancelled'); return end
     local pages=math.max(1,math.ceil(#state.parked/3))
     if y==8 and pages>1 then
       if x>=2 and x<=6 then screen.page=math.max(1,(screen.page or 1)-1)
@@ -579,20 +594,20 @@ local function inputTouch(x,y)
     return
   end
   if screen.mode=='pause' then
-    if y==1 and x>=iw-7 then reset('Abgebrochen'); return end
+    if y==1 and x>=iw-7 then reset('Cancelled'); return end
     for n=1,4 do
       local bx,by,width=tableChoice(n)
       if y==by and x>=bx and x<bx+width then
         for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then
-          p.sittingOut=not p.sittingOut; save(); reset(p.sittingOut and 'Tisch setzt aus' or 'Tisch spielt wieder'); return
+          p.sittingOut=not p.sittingOut; save(); reset(p.sittingOut and 'Player sitting out' or 'Player active'); return
         end end
-        screen.message='Tisch ist frei'; return
+        screen.message='Seat is empty'; return
       end
     end
     return
   end
   if screen.mode=='pin' or screen.mode=='buyin' then
-    if y==1 and x>=iw-5 then reset('Abgebrochen'); return end
+    if y==1 and x>=iw-5 then reset('Cancelled'); return end
     local x0,y0,step=keypadLayout()
     local row=(y-y0)/step; local col=math.floor((x-x0)/7)
     if row%1~=0 or row<0 or row>3 or col<0 or col>2 or (x-x0)%7>=5 then return end
@@ -601,7 +616,7 @@ local function inputTouch(x,y)
     if k=='OK' then confirm() elseif k=='<' then screen.value=screen.value:sub(1,-2) elseif #screen.value<limit then screen.value=screen.value..k end
     return
   end
-  if y==1 and x>=iw-7 then reset('Abgebrochen'); return end
+  if y==1 and x>=iw-7 then reset('Cancelled'); return end
   if screen.mode=='table' then
     if y==jokerRow(true) and x>=2 and x<=math.min(18,iw-1) then
       state.jokerEnabled=not state.jokerEnabled; save(); return
@@ -609,7 +624,7 @@ local function inputTouch(x,y)
     for n=1,4 do
       local bx,by,width=tableChoice(n)
       if y==by and x>=bx and x<bx+width then
-        if occupied(n) then screen.message='Tisch '..n..' ist belegt'
+        if occupied(n) then screen.message='Table '..n..' is occupied'
         else screen.client=PLAYER_COMPUTERS[n]; screen.tableNumber=n; screen.mode='buyin'; screen.value=''; screen.message=nil end
         return
       end
@@ -617,6 +632,7 @@ local function inputTouch(x,y)
     return
   end
 end
+local function run()
 math.randomseed((os.epoch and os.epoch('utc') or os.time()*1000)+os.getComputerID())
 syncAutoStart()
 redraw(true)
@@ -627,8 +643,8 @@ while true do
     dirty=true
     local intent=screen.mode=='leave_wait' and screen.intent or nil
     local account=disk.getID(CFG.drive); disk.eject(CFG.drive)
-    if reveal or (g and g.street~='Ende') then reset('Bitte Ende der Hand abwarten')
-    elseif account then screen={mode='pin',account=account,value='',intent=intent} else reset('Keine gueltige Bankdiskette') end
+    if reveal or (g and g.street~='Ende') then reset('Wait until hand ends')
+    elseif account then screen={mode='pin',account=account,value='',intent=intent} else reset('Invalid bank disk') end
   elseif ev[1]=='monitor_touch' and ev[2]==CFG.inputMonitor then
     local oldSeq,oldMode,oldNotice=state.seq,screen.mode,screen.notice
     inputTouch(ev[3],ev[4]); dirty=true; sendPlayers=state.seq~=oldSeq
@@ -656,7 +672,7 @@ while true do
           settle()
           beginReveal(before)
           if not reveal and #g.board>before then beginFlip(before,#g.board) end
-          reset((reveal or flip) and 'Karten werden aufgedeckt' or (g.street=='Ende' and 'Hand beendet' or 'Diskette einlegen'))
+          reset((reveal or flip) and 'Dealing cards' or (g.street=='Ende' and 'Hand finished' or 'Insert disk'))
           dirty=true; sendPlayers=true
         else rednet.send(sender,{type='error',message=err},PROTO) end
       end
@@ -665,14 +681,14 @@ while true do
     flip.frame=flip.frame+1
     if flip.frame>5 then
       if flip.current<flip.last then flip.current=flip.current+1; flip.frame=1
-      else flip=nil; if reveal then reveal.timer=os.startTimer(2) else reset('Diskette einlegen') end end
+      else flip=nil; if reveal then reveal.timer=os.startTimer(2) else reset('Insert disk') end end
     end
     if flip then flip.timer=os.startTimer(0.15) end
     dirty=true; sendPlayers=true
   elseif ev[1]=='timer' and reveal and ev[2]==reveal.timer then
     local before=reveal.steps[reveal.index]
     reveal.index=reveal.index+1
-    if reveal.index>#reveal.steps then reveal=nil; reset('Hand beendet')
+    if reveal.index>#reveal.steps then reveal=nil; reset('Hand finished')
     else beginFlip(before,reveal.steps[reveal.index]) end
     dirty=true; sendPlayers=true
   elseif ev[1]=='timer' and autoStart and ev[2]==autoStart.timer then
@@ -687,3 +703,16 @@ while true do
   if syncAutoStart() then dirty=true; renderTable=true end
   if dirty then redraw(sendPlayers,renderTable) elseif sendPlayers then sendViews() end
 end
+end
+-- Reserve the lime palette entry for a subdued felt seam, then restore it on exit.
+local oldPalette
+if tableMon.getPaletteColor and tableMon.setPaletteColor then
+  local ok,r,g,b=pcall(tableMon.getPaletteColor,colors.lime)
+  if ok and type(r)=='number' and type(g)=='number' and type(b)=='number' then
+    local changed=pcall(tableMon.setPaletteColor,colors.lime,0.27,0.55,0.27)
+    if changed then oldPalette={r,g,b} end
+  end
+end
+local ok,err=pcall(run)
+if oldPalette then pcall(tableMon.setPaletteColor,colors.lime,oldPalette[1],oldPalette[2],oldPalette[3]) end
+if not ok then error(err,0) end

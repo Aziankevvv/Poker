@@ -1,7 +1,7 @@
 -- Texas Hold'em rules engine. Amounts are non-negative integer chips.
--- POKER_RELEASE=20261215-2
+-- POKER_RELEASE=20261215-3
 local M = {}
-local names = {'High Card','Paar','Zwei Paare','Drilling','Strasse','Flush','Full House','Vierling','Straight Flush'}
+local names = {'High Card','Pair','Two Pair','Three of a Kind','Straight','Flush','Full House','Four of a Kind','Straight Flush'}
 local function copy(t) local r={} for i,v in ipairs(t) do r[i]=v end return r end
 local function cmp(a,b)
   for i=1,math.max(#a,#b) do local x,y=a[i] or 0,b[i] or 0 if x~=y then return x>y and 1 or -1 end end
@@ -141,20 +141,20 @@ function M.new(players,button,sb,bb,fixedDeck,jokers)
   return g
 end
 function M.act(g,i,action,target)
-  if g.turn~=i then return false,'Nicht am Zug' end
+  if g.turn~=i then return false,'Not your turn' end
   local p=g.players[i]; local call=math.max(0,g.current-p.bet)
   if action=='fold' then p.folded=true
   elseif action=='call' then pay(p,call)
   elseif action=='raise' then
     target=tonumber(target)
-    if actCount(g)==1 then return false,'Kein Gegner kann eine Erhoehung mitgehen' end
-    if not target or target%1~=0 or target<=g.current or target>p.bet+p.stack then return false,'Ungueltiger Gesamtbetrag' end
-    if p.acted and g.current-p.actedAt<g.minRaise then return false,'Erhoehung nicht wieder freigegeben' end
+    if actCount(g)==1 then return false,'No opponent can call a raise' end
+    if not target or target%1~=0 or target<=g.current or target>p.bet+p.stack then return false,'Invalid total amount' end
+    if p.acted and g.current-p.actedAt<g.minRaise then return false,'Raising is not reopened' end
     local raise=target-g.current
-    if raise<g.minRaise and target~=p.bet+p.stack then return false,'Mindesterhoehung: '..(g.current+g.minRaise) end
+    if raise<g.minRaise and target~=p.bet+p.stack then return false,'Minimum raise: '..(g.current+g.minRaise) end
     pay(p,target-p.bet); g.current=target
     if raise>=g.minRaise then g.minRaise=raise end
-  else return false,'Unbekannte Aktion' end
+  else return false,'Unknown action' end
   p.acted=true; p.actedAt=g.current
   g.turn=nextPending(g,i); advance(g)
   return true

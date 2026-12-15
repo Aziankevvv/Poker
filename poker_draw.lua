@@ -1,5 +1,5 @@
 -- Shared monitor drawing helpers. ComputerCraft font uses CP437 suit glyphs.
--- POKER_RELEASE=20261215-3
+-- POKER_RELEASE=20261215-4
 local D={}
 -- Render into memory and update only changed parts of each physical row.
 -- This avoids visibly clearing a monitor on every network or input event.
@@ -67,8 +67,41 @@ function D.text(m,x,y,s,fg,bg)
   m.write(s:sub(1,w-x+1))
 end
 function D.clear(m,bg) m.setBackgroundColor(bg or colors.green); m.clear() end
+local tileCache={}
+function D.diamondTiles(m,x,y,w,h)
+  local key=w..':'..h
+  local rows=tileCache[key]
+  if not rows then
+    rows={}
+    local weights={1,2,4,8,16}
+    for cy=0,h-1 do
+      local chars,fgs,bgs={},{},{}
+      for cx=0,w-1 do
+        local dots={}
+        for dy=0,2 do for dx=0,1 do
+          local px,py=cx*2+dx,cy*3+dy
+          local ax,ay=math.abs((px%32)-16),math.abs((py%24)-12)
+          local dist=ax*24+ay*32
+          dots[#dots+1]=math.abs(dist-384)<=20
+        end end
+        local base=dots[6]
+        local mask=0
+        for i=1,5 do if dots[i]~=base then mask=mask+weights[i] end end
+        chars[#chars+1]=mask==0 and ' ' or string.char(128+mask)
+        fgs[#fgs+1]=base and 'd' or '5'
+        bgs[#bgs+1]=base and '5' or 'd'
+      end
+      rows[cy+1]={table.concat(chars),table.concat(fgs),table.concat(bgs)}
+    end
+    tileCache[key]=rows
+  end
+  for row=1,h do
+    m.setCursorPos(x,y+row-1)
+    m.blit(rows[row][1],rows[row][2],rows[row][3])
+  end
+end
 local glyph={string.char(3),string.char(4),string.char(5),string.char(6)}
-local suitName={'Herz','Karo','Kreuz','Pik'}
+local suitName={'Hearts','Diamonds','Clubs','Spades'}
 function D.card(m,x,y,c)
   local bg=colors.white
   if not c then
@@ -97,6 +130,7 @@ local font={
   ['6']={'111','100','111','101','111'}, ['7']={'111','001','010','010','010'},
   ['8']={'111','101','111','101','111'}, ['9']={'111','101','111','001','111'},
   A={'010','101','111','101','101'}, K={'101','110','100','110','101'},
+  B={'110','101','110','101','110'}, E={'111','100','110','100','111'},
   Q={'111','101','101','111','001'}, J={'011','001','001','101','111'},
   T={'111','010','010','010','010'},
   S={'111','100','111','001','111'}, R={'110','101','110','101','101'},
@@ -120,6 +154,8 @@ local fineFont={
   ['8']={'0110','1001','1001','0110','1001','1001','0110'},
   ['9']={'0110','1001','1001','0111','0001','0001','1110'},
   A={'0110','1001','1001','1111','1001','1001','1001'},
+  B={'1110','1001','1001','1110','1001','1001','1110'},
+  E={'1111','1000','1000','1110','1000','1000','1111'},
   C={'0111','1000','1000','1000','1000','1000','0111'},
   D={'1110','1001','1001','1001','1001','1001','1110'},
   F={'1111','1000','1000','1110','1000','1000','1000'},
@@ -149,6 +185,8 @@ local detailFont={
   ['8']={'01110','10001','10001','01110','10001','10001','01110'},
   ['9']={'01110','10001','10001','01111','00001','00001','01110'},
   A={'01110','10001','10001','11111','10001','10001','10001'},
+  B={'11110','10001','10001','11110','10001','10001','11110'},
+  E={'11111','10000','10000','11110','10000','10000','11111'},
   C={'01111','10000','10000','10000','10000','10000','01111'},
   D={'11110','10001','10001','10001','10001','10001','11110'},
   F={'11111','10000','10000','11110','10000','10000','10000'},
@@ -444,7 +482,14 @@ function D.cardName(c)
   return rank..' '..suitName[c.suit]
 end
 function D.button(m,x,y,w,label,color)
-  local text=' '..label..' '; text=text:sub(1,w); local left=math.floor((w-#text)/2)
-  D.text(m,x,y,string.rep(' ',left)..text..string.rep(' ',w-left-#text),colors.white,color or colors.gray)
+  local bg=color or colors.gray
+  if w<3 then D.text(m,x,y,tostring(label):sub(1,w),colors.white,bg); return end
+  local inner=w-2
+  local caption=tostring(label):sub(1,inner)
+  local left=math.floor((inner-#caption)/2)
+  local frame=bg==colors.gray and colors.lightGray or colors.yellow
+  D.text(m,x,y,'[',frame,bg)
+  D.text(m,x+1,y,string.rep(' ',left)..caption..string.rep(' ',inner-left-#caption),colors.white,bg)
+  D.text(m,x+w-1,y,']',frame,bg)
 end
 return D
