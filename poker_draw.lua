@@ -1,5 +1,5 @@
 -- Shared monitor drawing helpers. ComputerCraft font uses CP437 suit glyphs.
--- POKER_RELEASE=20261215-4
+-- POKER_RELEASE=20261215-5
 local D={}
 -- Render into memory and update only changed parts of each physical row.
 -- This avoids visibly clearing a monitor on every network or input event.
@@ -42,6 +42,7 @@ function D.buffer(target)
     backgrounds[y]=backgrounds[y]:sub(1,start-1)..bgText..backgrounds[y]:sub(stop+1)
   end
   function buf.write(value) local s=tostring(value); buf.blit(s,string.rep(code(fg),#s),string.rep(code(bg),#s)) end
+  function buf.invalidate() old={} end
   function buf.flush()
     sync()
     for y=1,height do

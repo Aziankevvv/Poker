@@ -2,8 +2,8 @@
 -- Keine vorhandenen Dateien oder Spielstaende werden ueberschrieben.
 local ROOT = 'https://raw.githubusercontent.com/Aziankevvv/Poker/main/'
 local modes = {
-  ['1'] = {'poker_table.lua','poker_engine.lua','poker_draw.lua','poker_recover.lua'},
-  ['2'] = {'poker_player.lua','poker_draw.lua'},
+  ['1'] = {'poker_table.lua','poker_engine.lua','poker_draw.lua','poker_guard.lua','poker_recover.lua'},
+  ['2'] = {'poker_player.lua','poker_draw.lua','poker_guard.lua'},
 }
 print('TEXAS HOLD EM INSTALLATION')
 print('1 = Tischcomputer')
@@ -35,6 +35,7 @@ for _,name in ipairs(files) do
   print('Installiert: '..name)
 end
 print('Installation abgeschlossen.')
+print('Auf diesem Computer /poker_admin.txt mit dem Admin-Passwort anlegen.')
 if mode=='1' then
   print('Jetzt: edit poker_table.lua')
   print('Bank-ID 6829 ist voreingestellt. ATM-Name und Peripherien anpassen.')

@@ -1,15 +1,16 @@
 -- Aktualisiert Poker-Dateien ohne Spielstaende oder vorhandene Einstellungen zu loeschen.
 local ROOT='https://raw.githubusercontent.com/Aziankevvv/Poker/main/'
 local RELEASES={
-  ['poker_table.lua']='-- POKER_RELEASE=20261215-6',
+  ['poker_table.lua']='-- POKER_RELEASE=20261215-7',
   ['poker_engine.lua']='-- POKER_RELEASE=20261215-3',
-  ['poker_draw.lua']='-- POKER_RELEASE=20261215-4',
-  ['poker_player.lua']='-- POKER_RELEASE=20261215-2',
+  ['poker_draw.lua']='-- POKER_RELEASE=20261215-5',
+  ['poker_player.lua']='-- POKER_RELEASE=20261215-3',
+  ['poker_guard.lua']='-- POKER_RELEASE=20261215-1',
   ['poker_recover.lua']='-- POKER_RELEASE=20261215-2',
 }
 local modes={
-  ['1']={'poker_table.lua','poker_engine.lua','poker_draw.lua','poker_recover.lua'},
-  ['2']={'poker_player.lua','poker_draw.lua'},
+  ['1']={'poker_table.lua','poker_engine.lua','poker_draw.lua','poker_guard.lua','poker_recover.lua'},
+  ['2']={'poker_player.lua','poker_draw.lua','poker_guard.lua'},
 }
 print('POKER UPDATE')
 print('Vorher laufende Hand beenden und Pokerprogramme stoppen.')
@@ -108,4 +109,5 @@ for _,item in ipairs(incoming) do
   end
 end
 print('Fertig. Einstellungen und Spielstaende bleiben erhalten.')
+print('Admin-Passwort: /poker_admin.txt auf diesem Computer anlegen.')
 print(mode=='1' and 'Start: poker_table' or 'Start: poker_player')

@@ -1,5 +1,5 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261215-6
+-- POKER_RELEASE=20261215-7
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
@@ -7,6 +7,7 @@ local PLAYER_MODEM='bottom'
 local PLAYER_COMPUTERS={6841,6842,6843,6844}
 local E=require('poker_engine')
 local D=require('poker_draw')
+local G=require('poker_guard')
 local tableMon=assert(peripheral.wrap(CFG.tableMonitor),'Table monitor not found')
 local input=assert(peripheral.wrap(CFG.inputMonitor),'Input monitor not found')
 assert(peripheral.getType(CFG.tableMonitor)=='monitor' and peripheral.getType(CFG.inputMonitor)=='monitor','Two monitors required')
@@ -72,6 +73,7 @@ local function occupied(n)
   for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then return true end end
   return false
 end
+local adminGuard
 local function applyPending()
   local p=state.pending
   if p.kind=='wit' then state.players[#state.players+1]={account=p.account,client=p.client,stack=p.amount,name=p.name or 'S'..p.account}
@@ -90,14 +92,16 @@ local function request(kind,account,amount,pin,metadata)
     state.pending={kind=kind,account=account,amount=amount,index=metadata.index,client=metadata.client,name=metadata.name,parked=metadata.parked}; save()
   end
   rednet.send(CFG.bank,msg,'banking')
-  local deadline=os.clock()+8
-  while os.clock()<deadline do
-    local sender,res=rednet.receive('banking',math.max(0,deadline-os.clock()))
-    if sender==CFG.bank and type(res)=='table' and res[1]==kind..'R' and type(res[2])=='boolean' then
+  local timer=os.startTimer(8)
+  while true do
+    local event={adminGuard.pullEvent()}
+    local sender,res=event[2],event[3]
+    if event[1]=='rednet_message' and event[4]=='banking' and sender==CFG.bank and type(res)=='table' and res[1]==kind..'R' and type(res[2])=='boolean' then
+      if os.cancelTimer then os.cancelTimer(timer) end
       if kind~='bal' then if res[2] then applyPending() else state.pending=nil; save() end end
       return res[2],res[3]
     end
-    if not sender then break end
+    if event[1]=='timer' and event[2]==timer then break end
   end
   if kind~='bal' then error('BANK RESPONSE UNKNOWN. DO NOT RETRY. See README recovery.') end
   return false,'Bank unavailable'
@@ -637,7 +641,7 @@ math.randomseed((os.epoch and os.epoch('utc') or os.time()*1000)+os.getComputerI
 syncAutoStart()
 redraw(true)
 while true do
-  local ev={os.pullEvent()}
+  local ev={adminGuard.pullEvent()}
   local dirty,sendPlayers,renderTable=false,false,true
   if ev[1]=='disk' and ev[2]==CFG.drive and (screen.mode=='idle' or screen.mode=='leave_wait') then
     dirty=true
@@ -704,6 +708,7 @@ while true do
   if dirty then redraw(sendPlayers,renderTable) elseif sendPlayers then sendViews() end
 end
 end
+adminGuard=G.install({canExit=function() return state.pending==nil end})
 -- Reserve the lime palette entry for a subdued felt seam, then restore it on exit.
 local oldPalette
 if tableMon.getPaletteColor and tableMon.setPaletteColor then

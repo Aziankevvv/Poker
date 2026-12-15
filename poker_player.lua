@@ -1,10 +1,11 @@
 -- Pro Spielercomputer: SERVER_ID auf die Computer-ID des Tisches setzen.
--- POKER_RELEASE=20261215-2
+-- POKER_RELEASE=20261215-3
 local SERVER_ID=6840
 local MODEM='back'
 local MONITOR=nil -- nil: Computerbildschirm; sonst z.B. 'top' (Advanced Monitor)
 local PROTO='texas-poker-v1'
 local D=require('poker_draw')
+local G=require('poker_guard')
 assert(SERVER_ID~=0,'Set SERVER_ID in poker_player.lua')
 assert(peripheral.getType(MODEM)=='modem','Modem not found')
 rednet.open(MODEM)
@@ -15,6 +16,7 @@ local w,h=display.getSize(); assert(w>=24 and h>=16,'Screen must be at least 24 
 local view={phase='Connecting',board={}}
 local status='Waiting for table'
 local raising=false; local amount=''
+local adminGuard
 local function draw()
   D.clear(display,colors.black)
   D.text(display,2,1,'TEXAS HOLD EM',colors.yellow,colors.black)
@@ -44,6 +46,7 @@ local function draw()
     D.text(display,2,13,view.folded and 'You folded.' or status,colors.lightGray,colors.black)
   end
   display.flush()
+  if adminGuard then adminGuard.draw() end
 end
 local function send(action,target) rednet.send(SERVER_ID,{type='action',action=action,target=target,turnToken=view.turnToken},PROTO) end
 local function submit() if tonumber(amount) then send('raise',tonumber(amount)); raising=false; amount='' end end
@@ -63,9 +66,11 @@ local function click(x,y)
     if x>=2 and x<=8 then send('fold') elseif x>=10 and x<=17 then send('call') elseif x>=19 and x<=26 then raising=true end
   end
 end
+adminGuard=G.install({onClose=function() display.invalidate(); draw() end})
+local function run()
 draw(); rednet.send(SERVER_ID,{type='hello'},PROTO)
 while true do
-  local e={os.pullEvent()}
+  local e={adminGuard.pullEvent()}
   if e[1]=='rednet_message' and e[2]==SERVER_ID and e[4]==PROTO and type(e[3])=='table' then
     if e[3].type=='view' then view=e[3]; if not view.turn then raising=false; amount=''; status='Waiting for next turn' end
     elseif e[3].type=='error' then status=e[3].message; raising=false; amount='' end
@@ -80,3 +85,6 @@ while true do
   end
   draw()
 end
+end
+local ok,err=pcall(run)
+if not ok then error(err,0) end
