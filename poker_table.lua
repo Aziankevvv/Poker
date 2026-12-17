@@ -1,5 +1,5 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261215-7
+-- POKER_RELEASE=20261217-1
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
@@ -8,37 +8,7 @@ local PLAYER_COMPUTERS={6841,6842,6843,6844}
 local E=require('poker_engine')
 local D=require('poker_draw')
 local G=require('poker_guard')
-local tableMon=assert(peripheral.wrap(CFG.tableMonitor),'Table monitor not found')
-local input=assert(peripheral.wrap(CFG.inputMonitor),'Input monitor not found')
-assert(peripheral.getType(CFG.tableMonitor)=='monitor' and peripheral.getType(CFG.inputMonitor)=='monitor','Two monitors required')
 assert(CFG.tableMonitor~=CFG.inputMonitor,'Monitors must be different')
-assert(peripheral.getType(CFG.drive)=='drive','Disk drive not found')
-local function isModem(name)
-  if peripheral.hasType then return peripheral.hasType(name,'modem') end
-  return peripheral.getType(name)=='modem'
-end
-assert(isModem(CFG.modem),'Bank modem not found')
-assert(isModem(PLAYER_MODEM),'Player modem not found')
-rednet.open(CFG.modem)
-if PLAYER_MODEM~=CFG.modem then rednet.open(PLAYER_MODEM) end
--- Reserve space around the board for all four seats when possible.
-tableMon.setTextScale(0.5)
-local tw,th=tableMon.getSize()
-local wideTable=tw>=90 and th>=33
-if not wideTable then
-  tableMon.setTextScale(1); tw,th=tableMon.getSize()
-  if tw<39 or th<19 then tableMon.setTextScale(0.5); tw,th=tableMon.getSize() end
-end
-input.setTextScale(0.5)
-local iw,ih=input.getSize()
-assert(tw>=39 and th>=19,'Table monitor needs 39 x 19 characters at scale 0.5')
-assert(iw>=24 and ih>=16,'Input monitor needs 24 x 16 characters at scale 0.5')
--- Keep one text scale for every input screen: switching scales clears a monitor.
-input.setTextScale(1)
-local pinW,pinH=input.getSize()
-if pinW>=19 and pinH>=9 then iw,ih=pinW,pinH
-else input.setTextScale(0.5); iw,ih=input.getSize() end
-local tableCanvas,inputCanvas=D.buffer(tableMon),D.buffer(input)
 local STATE='poker_state_'
 local function readSlot(n)
   if not fs.exists(STATE..n) then return nil end
@@ -51,6 +21,62 @@ if not a and not b and (fs.exists(STATE..'0') or fs.exists(STATE..'1')) then
   error('Save corrupted. Do not start over; back up and inspect files.')
 end
 local state=(a and b and (a.seq>b.seq and a or b)) or a or b or {seq=0,players={},buttonAccount=nil}
+if state.pending then error('PENDING BANK TRANSACTION. DO NOT RETRY. See README recovery.') end
+local adminGuard=G.install({canExit=function() return state.pending==nil end})
+
+-- During server startup the computer, monitors and wired network can load
+-- in different ticks. Retry hardware setup only, never gameplay or banking.
+local tableMon,tableCanvas,inputCanvas,tw,th,iw,ih,wideTable
+local function hasType(name,kind)
+  if peripheral.hasType then return peripheral.hasType(name,kind) end
+  return peripheral.getType(name)==kind
+end
+local function setupHardware()
+  tableMon=hasType(CFG.tableMonitor,'monitor') and peripheral.wrap(CFG.tableMonitor)
+  if not tableMon then return 'table monitor ('..CFG.tableMonitor..')' end
+  local input=hasType(CFG.inputMonitor,'monitor') and peripheral.wrap(CFG.inputMonitor)
+  if not input then return 'input monitor ('..CFG.inputMonitor..')' end
+  if not hasType(CFG.drive,'drive') then return 'disk drive ('..CFG.drive..')' end
+  if not hasType(CFG.modem,'modem') then return 'bank modem ('..CFG.modem..')' end
+  if not hasType(PLAYER_MODEM,'modem') then return 'player modem ('..PLAYER_MODEM..')' end
+
+  tableMon.setTextScale(0.5)
+  tw,th=tableMon.getSize()
+  if tw<39 or th<19 then return 'table monitor ('..CFG.tableMonitor..') >= 39 x 19' end
+  input.setTextScale(0.5)
+  iw,ih=input.getSize()
+  if iw<24 or ih<16 then return 'input monitor ('..CFG.inputMonitor..') >= 24 x 16' end
+  -- Reserve space around the board for all four seats when possible.
+  wideTable=tw>=90 and th>=33
+  if not wideTable then
+    tableMon.setTextScale(1); tw,th=tableMon.getSize()
+    if tw<39 or th<19 then tableMon.setTextScale(0.5); tw,th=tableMon.getSize() end
+  end
+  -- Keep one text scale for every input screen: switching scales clears a monitor.
+  input.setTextScale(1)
+  iw,ih=input.getSize()
+  if iw<19 or ih<9 then input.setTextScale(0.5); iw,ih=input.getSize() end
+  tableCanvas,inputCanvas=D.buffer(tableMon),D.buffer(input)
+  rednet.open(CFG.modem)
+  if PLAYER_MODEM~=CFG.modem then rednet.open(PLAYER_MODEM) end
+end
+local lastStatus
+while true do
+  local ok,reason=pcall(setupHardware)
+  if ok and not reason then break end
+  local status=ok and ('Waiting for '..reason) or ('Retrying hardware setup: '..tostring(reason))
+  if status~=lastStatus then
+    print(status)
+    adminGuard.draw()
+    lastStatus=status
+  end
+  local retry=os.startTimer(1)
+  repeat
+    local _,id=adminGuard.pullEvent('timer')
+  until id==retry
+end
+if lastStatus then print('Poker table ready.'); adminGuard.draw() end
+
 state.parked=state.parked or {}
 local function save()
   state.seq=state.seq+1
@@ -61,7 +87,22 @@ local function removePlayer(index)
   if state.buttonIndex and index<=state.buttonIndex then state.buttonIndex=state.buttonIndex-1 end
   table.remove(state.players,index)
 end
-local function active() local r={} for i,p in ipairs(state.players) do if p.stack>0 and not p.sittingOut then r[#r+1]=i end end return r end
+-- CASINO_LIMIT_WINDOWS_V1: saved per-account hand counts and UTC deadlines.
+state.roundLimits=state.roundLimits or {}
+local limitTimer
+local function pokerStatus(account)
+  local entry=state.roundLimits[tostring(account)] or {}
+  local count,deadline=entry.count or 0,entry.deadline or 0
+  local time=os.epoch('utc')
+  if deadline>0 and time>=deadline then return 0,0,0 end
+  if count>=30 then return count,deadline,math.max(1,math.ceil((deadline-time)/1000)) end
+  return count,deadline,0
+end
+local function pokerCooldown(account)
+  local _,_,seconds=pokerStatus(account)
+  return seconds
+end
+local function active() local r={} for i,p in ipairs(state.players) do if p.stack>0 and not p.sittingOut and pokerCooldown(p.account)==0 then r[#r+1]=i end end return r end
 local function tableNumber(client)
   for i,id in ipairs(PLAYER_COMPUTERS) do if id==client then return i end end
 end
@@ -73,7 +114,6 @@ local function occupied(n)
   for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then return true end end
   return false
 end
-local adminGuard
 local function applyPending()
   local p=state.pending
   if p.kind=='wit' then state.players[#state.players+1]={account=p.account,client=p.client,stack=p.amount,name=p.name or 'S'..p.account}
@@ -95,6 +135,7 @@ local function request(kind,account,amount,pin,metadata)
   local timer=os.startTimer(8)
   while true do
     local event={adminGuard.pullEvent()}
+    if event[1]=='timer' and event[2]==limitTimer then limitTimer=os.startTimer(1) end
     local sender,res=event[2],event[3]
     if event[1]=='rednet_message' and event[4]=='banking' and sender==CFG.bank and type(res)=='table' and res[1]==kind..'R' and type(res[2])=='boolean' then
       if os.cancelTimer then os.cancelTimer(timer) end
@@ -106,7 +147,6 @@ local function request(kind,account,amount,pin,metadata)
   if kind~='bal' then error('BANK RESPONSE UNKNOWN. DO NOT RETRY. See README recovery.') end
   return false,'Bank unavailable'
 end
-if state.pending then error('PENDING BANK TRANSACTION. DO NOT RETRY. See README recovery.') end
 local g=state.game
 local reveal=nil
 local flip=nil
@@ -453,7 +493,10 @@ local function notifyLeft(p)
 end
 local function sendViews()
   for si,p in ipairs(state.players) do
-    local payload={type='view',name=playerName(p),stack=p.stack,phase=p.sittingOut and 'Sitting out' or (g and displayStreet() or 'Lobby'),board=visibleBoard(),turn=false}
+    local seconds=pokerCooldown(p.account)
+    local phase=seconds>0 and string.format('Cooldown %02d:%02d',math.floor(seconds/60),seconds%60)
+      or (p.sittingOut and 'Sitting out' or (g and displayStreet() or 'Lobby'))
+    local payload={type='view',name=playerName(p),stack=p.stack,phase=phase,board=visibleBoard(),turn=false}
     if g then
       for i,mapping in ipairs(g.seatMap) do if mapping==si then
         local gp=g.players[i]; payload.cards=gp.cards; payload.stack=visibleStack(gp,i); payload.turn=not reveal and not flip and g.turn==i; payload.turnToken=tostring(state.seq)..':'..i; payload.bet=gp.bet; payload.call=math.max(0,g.current-gp.bet); payload.minRaise=g.current+g.minRaise; payload.current=g.current; payload.folded=gp.folded
@@ -470,7 +513,12 @@ local function redraw(sendPlayers,renderTable)
 end
 local function settle()
   if g and g.street=='Ende' and not g.settled then
-    for i,si in ipairs(g.seatMap) do state.players[si].stack=g.players[i].stack end
+    for i,si in ipairs(g.seatMap) do
+      local p=state.players[si]
+      p.stack=g.players[i].stack
+      local entry=state.roundLimits[tostring(p.account)]
+      if entry and entry.count>=30 then entry.deadline=os.epoch('utc')+900000 end
+    end
     state.buttonAccount=state.players[g.seatMap[g.button]].account
     state.buttonIndex=g.seatMap[g.button]
     g.settled=true
@@ -501,6 +549,15 @@ local function startHand()
     end
   end
   local ps={} for _,si in ipairs(seats) do ps[#ps+1]={name=playerName(state.players[si]),stack=state.players[si].stack} end
+  for _,si in ipairs(seats) do
+    local account=state.players[si].account
+    local count,deadline,seconds=pokerStatus(account)
+    assert(seconds==0,'Player is on cooldown')
+    if count==0 then deadline=os.epoch('utc')+3600000 end
+    count=count+1
+    if count>=30 then deadline=os.epoch('utc')+900000 end
+    state.roundLimits[tostring(account)]={count=count,deadline=deadline}
+  end
   g=E.new(ps,button,CFG.smallBlind,CFG.bigBlind,nil,state.jokerEnabled); g.seatMap=seats
   settle(); beginReveal(0); reset(reveal and 'Dealing cards' or (g.street=='Ende' and 'Hand finished' or 'Hand started'))
 end
@@ -528,7 +585,7 @@ local function authenticate(pin)
     local worked,why=request('dep',p.account,p.stack,pin,{index=index})
     if worked then state.game=nil; g=nil; save(); notifyLeft(p); reset('Cash out complete') else reset('Bank: '..tostring(why)) end
   else
-    if screen.intent=='leave' then reset('Account not registered'); return end
+    if screen.intent=='leave' then reset(iw<23 and 'Not registered' or 'Account not registered'); return end
     if g and g.street~='Ende' then reset('Register after hand'); return end
     if #state.players>=4 then reset('Table is full'); return end
     screen.mode='table'; screen.value=''; screen.pin=pin; screen.balance=tonumber(res)
@@ -639,6 +696,7 @@ end
 local function run()
 math.randomseed((os.epoch and os.epoch('utc') or os.time()*1000)+os.getComputerID())
 syncAutoStart()
+limitTimer=os.startTimer(1)
 redraw(true)
 while true do
   local ev={adminGuard.pullEvent()}
@@ -695,6 +753,8 @@ while true do
     if reveal.index>#reveal.steps then reveal=nil; reset('Hand finished')
     else beginFlip(before,reveal.steps[reveal.index]) end
     dirty=true; sendPlayers=true
+  elseif ev[1]=='timer' and ev[2]==limitTimer then
+    limitTimer=os.startTimer(1); dirty=true; sendPlayers=true
   elseif ev[1]=='timer' and autoStart and ev[2]==autoStart.timer then
     autoStart.remaining=autoStart.remaining-1
     if autoStart.remaining<=0 then
@@ -708,7 +768,6 @@ while true do
   if dirty then redraw(sendPlayers,renderTable) elseif sendPlayers then sendViews() end
 end
 end
-adminGuard=G.install({canExit=function() return state.pending==nil end})
 -- Reserve the lime palette entry for a subdued felt seam, then restore it on exit.
 local oldPalette
 if tableMon.getPaletteColor and tableMon.setPaletteColor then
