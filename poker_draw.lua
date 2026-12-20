@@ -1,5 +1,5 @@
 -- Shared monitor drawing helpers. ComputerCraft font uses CP437 suit glyphs.
--- POKER_RELEASE=20261215-5
+-- POKER_RELEASE=20261217-3
 local D={}
 -- Render into memory and update only changed parts of each physical row.
 -- This avoids visibly clearing a monitor on every network or input event.
@@ -11,10 +11,14 @@ function D.buffer(target)
     while color>1 and n<15 do color=color/2; n=n+1 end
     return digits:sub(n+1,n+1)
   end
-  local width,height,lines,foregrounds,backgrounds,old={0,0,{},{},{},{}}
+  local width,height=0,0
+  local lines,foregrounds,backgrounds,old={},{},{},{}
   local cursorX,cursorY,fg,bg=1,1,colors.white,colors.black
   local function sync()
-    local w,h=target.getSize()
+    local ok,w,h=pcall(target.getSize)
+    if not ok or type(w)~='number' or type(h)~='number' or w<1 or h<1 or w%1~=0 or h%1~=0 then
+      error('POKER_MONITOR_UNAVAILABLE: invalid monitor size',0)
+    end
     if w~=width or h~=height then
       width,height=w,h; lines={}; foregrounds={}; backgrounds={}; old={}
       for y=1,h do lines[y]=string.rep(' ',w); foregrounds[y]=string.rep(code(fg),w); backgrounds[y]=string.rep(code(bg),w) end
@@ -52,8 +56,10 @@ function D.buffer(target)
         while last>=first and lines[y]:sub(last,last)==oldRow[1]:sub(last,last) and foregrounds[y]:sub(last,last)==oldRow[2]:sub(last,last) and backgrounds[y]:sub(last,last)==oldRow[3]:sub(last,last) do last=last-1 end
       end
       if first<=last then
-        target.setCursorPos(first,y)
-        target.blit(lines[y]:sub(first,last),foregrounds[y]:sub(first,last),backgrounds[y]:sub(first,last))
+        local ok,err=pcall(target.setCursorPos,first,y)
+        if not ok then error('POKER_MONITOR_UNAVAILABLE: '..tostring(err),0) end
+        ok,err=pcall(target.blit,lines[y]:sub(first,last),foregrounds[y]:sub(first,last),backgrounds[y]:sub(first,last))
+        if not ok then error('POKER_MONITOR_UNAVAILABLE: '..tostring(err),0) end
         old[y]={lines[y],foregrounds[y],backgrounds[y]}
       end
     end

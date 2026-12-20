@@ -1,5 +1,5 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261217-1
+-- POKER_RELEASE=20261217-3
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
@@ -507,8 +507,27 @@ local function sendViews()
   end
 end
 local function redraw(sendPlayers,renderTable)
-  if renderTable~=false then drawTable(); tableCanvas.flush() end
-  drawInput(); inputCanvas.flush()
+  while true do
+    local ok,err=pcall(function()
+      if renderTable~=false then drawTable(); tableCanvas.flush() end
+      drawInput(); inputCanvas.flush()
+    end)
+    if ok then break end
+    if not tostring(err):find('POKER_MONITOR_UNAVAILABLE:',1,true) then error(err,0) end
+    print('Monitor unavailable. Waiting for the wired network...')
+    while true do
+      local retry=os.startTimer(1)
+      repeat local _,id=adminGuard.pullEvent('timer') until id==retry
+      local ready,reason=pcall(setupHardware)
+      if ready and not reason then break end
+    end
+    -- Waiting may consume timer events; resume all active clocks without replaying actions.
+    if limitTimer then limitTimer=os.startTimer(1) end
+    if autoStart then autoStart.timer=os.startTimer(1) end
+    if reveal and reveal.timer and not flip then reveal.timer=os.startTimer(2) end
+    if flip then flip.timer=os.startTimer(0.15) end
+    renderTable=true -- both newly attached buffers need a complete repaint
+  end
   if sendPlayers then sendViews() end
 end
 local function settle()
