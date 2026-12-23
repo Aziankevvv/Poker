@@ -1,10 +1,14 @@
 -- Einstellungen: Peripherienamen mit "peripherals" bzw. probeweise ablesen.
--- POKER_RELEASE=20261217-3
+-- POKER_RELEASE=8x6-1
 local CFG={bank=6829, atm='casino_1', modem='back', tableMonitor='top', inputMonitor='monitor_236', drive='drive_80', smallBlind=5, bigBlind=10}
 -- Zweites Modem fuer das Netzwerk der Spielercomputer.
 local PLAYER_MODEM='bottom'
--- Tischnummer 1 bis 4 -> Computer-ID des jeweiligen Spielercomputers.
+-- Initial player IDs. 'poker_table setup' teaches or changes all six seats.
 local PLAYER_COMPUTERS={6841,6842,6843,6844}
+local SEATS=6
+local PROTO='texas-poker-v1'
+local F=require('poker_felt')
+local setupRequested=(...)=='setup'
 local E=require('poker_engine')
 local D=require('poker_draw')
 local G=require('poker_guard')
@@ -26,7 +30,24 @@ local adminGuard=G.install({canExit=function() return state.pending==nil end})
 
 -- During server startup the computer, monitors and wired network can load
 -- in different ticks. Retry hardware setup only, never gameplay or banking.
-local tableMon,tableCanvas,inputCanvas,tw,th,iw,ih,wideTable
+local tableMon,tableCanvas,inputCanvas,tw,th,iw,ih,wideTable,felt
+local savedPalette={}
+local function applyPalette()
+  if not (tableMon.getPaletteColor and tableMon.setPaletteColor) then return end
+  for i=1,16 do
+    local key=2^(i-1)
+    if felt or key==colors.lime then
+      local ok,r,g,b=pcall(tableMon.getPaletteColor,key)
+      if ok and type(r)=='number' and type(g)=='number' and type(b)=='number' then
+        savedPalette[key]=savedPalette[key] or {r,g,b}
+        if felt then
+          local rgb=F.palette[i]
+          pcall(tableMon.setPaletteColor,key,math.floor(rgb/65536)/255,math.floor(rgb/256)%256/255,rgb%256/255)
+        else pcall(tableMon.setPaletteColor,key,0.27,0.55,0.27) end
+      end
+    end
+  end
+end
 local function hasType(name,kind)
   if peripheral.hasType then return peripheral.hasType(name,kind) end
   return peripheral.getType(name)==kind
@@ -46,7 +67,7 @@ local function setupHardware()
   input.setTextScale(0.5)
   iw,ih=input.getSize()
   if iw<24 or ih<16 then return 'input monitor ('..CFG.inputMonitor..') >= 24 x 16' end
-  -- Reserve space around the board for all four seats when possible.
+  -- The 8 x 6 monitor uses all six subpixels of each character.
   wideTable=tw>=90 and th>=33
   if not wideTable then
     tableMon.setTextScale(1); tw,th=tableMon.getSize()
@@ -59,6 +80,8 @@ local function setupHardware()
   tableCanvas,inputCanvas=D.buffer(tableMon),D.buffer(input)
   rednet.open(CFG.modem)
   if PLAYER_MODEM~=CFG.modem then rednet.open(PLAYER_MODEM) end
+  felt=F.new(tw,th)
+  applyPalette()
 end
 local lastStatus
 while true do
@@ -102,9 +125,50 @@ local function pokerCooldown(account)
   local _,_,seconds=pokerStatus(account)
   return seconds
 end
-local function active() local r={} for i,p in ipairs(state.players) do if p.stack>0 and not p.sittingOut and pokerCooldown(p.account)==0 then r[#r+1]=i end end return r end
+-- Journal the learned devices together with the chips, independent of updates.
+if not state.links then
+  state.links={}
+  for n=1,SEATS do state.links[n]={id=PLAYER_COMPUTERS[n]} end
+end
+local function useLinks()
+  local seen={}
+  for n=1,SEATS do
+    local id=state.links[n].id
+    assert(not id or (id~=CFG.bank and id~=os.getComputerID() and not seen[id]),'Duplicate or reserved player ID')
+    if id then seen[id]=true end
+    PLAYER_COMPUTERS[n]=id
+  end
+end
+useLinks()
 local function tableNumber(client)
-  for i,id in ipairs(PLAYER_COMPUTERS) do if id==client then return i end end
+  if client then for n=1,SEATS do if client==PLAYER_COMPUTERS[n] then return n end end end
+end
+local function active()
+  local r={}
+  for _,n in ipairs(F.order) do
+    for i,p in ipairs(state.players) do
+      if p.client==PLAYER_COMPUTERS[n] and p.stack>0 and not p.sittingOut and pokerCooldown(p.account)==0 then
+        r[#r+1]=i
+      end
+    end
+  end
+  return r
+end
+local function nextButton(seats)
+  local last=state.buttonSeat
+  if not last then
+    for _,p in ipairs(state.players) do if p.account==state.buttonAccount then last=tableNumber(p.client) end end
+  end
+  local index={}
+  for i,si in ipairs(seats) do index[tableNumber(state.players[si].client)]=i end
+  for k,n in ipairs(F.order) do if n==last then
+    for d=1,SEATS do
+      local i=index[F.order[(k+d-1)%SEATS+1]]
+      if i then return i end
+    end
+  end end
+  -- Start a fresh table at the lowest occupied number.
+  for n=1,SEATS do if index[n] then return index[n] end end
 end
 local function playerName(p)
   local n=tableNumber(p.client)
@@ -150,28 +214,45 @@ end
 local g=state.game
 local reveal=nil
 local flip=nil
+local deal,show,pointTimer
+local previousTurn,focus,moveStart
+local function busy() return deal or flip or reveal or show end
+local function finished() return g and g.street=='Ende' and not busy() end
+local function now() return os.epoch('utc') end
+local function turnSeat()
+  if not g or not g.turn or busy() then return nil end
+  return tableNumber(state.players[g.seatMap[g.turn]].client)
+end
 local function displayStreet()
+  if deal then return 'Dealing' end
+  if show then return 'Showdown' end
   if not reveal then return not g and 'WAITING' or (g.street=='Ende' and 'Finished' or g.street) end
   return ({[3]='Flop',[4]='Turn',[5]='River'})[reveal.steps[reveal.index]]
 end
 local function visibleBoard()
   if not g then return {} end
+  if deal then return {} end
   local count=reveal and reveal.steps[reveal.index] or #g.board
-  if flip then count=math.min(count,flip.current-1+(flip.frame>=4 and 1 or 0)) end
+  if flip then count=math.min(count,flip.current-1+((flip.u and flip.u>=0.725 or not flip.u and flip.frame>=4) and 1 or 0)) end
   local cards={} for i=1,count do cards[i]=g.board[i] end
   return cards
 end
 local function visibleStack(p,i)
   local value=p.stack
-  if reveal then for _,r in ipairs(g.results) do if r.player==i then value=value-r.amount end end end
+  if busy() and g.results then for _,r in ipairs(g.results) do if r.player==i then value=value-r.amount end end end
   return value
 end
 local screen={mode='idle',value='',notice='Insert disk'}
 local autoStart=nil
 local AUTO_DELAY=15
+if setupRequested and #state.players==0 and (not g or g.street=='Ende') then
+  screen={mode='pair',notice='Choose a table'}
+elseif setupRequested then
+  print('Cash out or use ALL OUT before setup.')
+end
 local function reset(notice) screen={mode='idle',value='',notice=notice or 'Insert disk'} end
 local function syncAutoStart()
-  local ready=screen.mode=='idle' and not reveal and not flip and (not g or g.street=='Ende') and #active()>=2
+  local ready=screen.mode=='idle' and not busy() and (not g or g.street=='Ende') and #active()>=2
   if not ready then
     if autoStart then autoStart=nil; return true end
   elseif not autoStart then
@@ -196,19 +277,119 @@ end
 local function tableChoice(n)
   local width=ih>=16 and 10 or math.min(10,math.floor((iw-3)/2))
   local firstY=ih>=16 and 7 or 4
-  return 2+((n-1)%2)*(width+1),firstY+math.floor((n-1)/2)*2,width
+  return 2+((n-1)%2)*(width+1),firstY+math.floor((n-1)/2)*(ih>=16 and 2 or 1),width
 end
 local function jokerRow(inSelection)
-  if inSelection then return ih>=16 and 12 or 7 end
+  if inSelection then return ih>=16 and 13 or 7 end
   return ih>=16 and 9 or 5
 end
 local function jokerButton()
   local width=math.min(17,iw-2)
   D.button(inputCanvas,2,jokerRow(screen.mode=='table'),width,state.jokerEnabled and 'JOKER: ON' or 'JOKER: OFF',state.jokerEnabled and colors.orange or colors.gray)
 end
+-- Setup is entered from the admin shell, with an empty table. An offer never
+-- contains cards or banking data. A tap proposes a sender; LINK commits it.
+local function tellSeat(id)
+  local n=tableNumber(id)
+  local link=n and state.links[n]
+  rednet.send(id,{type='seat',seat=n,monitor=link and link.monitor},PROTO)
+end
+local function offer()
+  if screen.ticket then
+    rednet.broadcast({type='offer',seat=screen.target,ticket=screen.ticket},PROTO)
+  end
+end
+local function selectLink(n)
+  if screen.candidate then return end
+  screen.target=n
+  screen.unlink=nil
+  screen.ticket=tostring(now())..'-'..n..'-'..math.random(999999)
+  screen.notice='Tap player PC '..n
+  offer()
+end
+local function propose(sender,msg)
+  if not screen.ticket or msg.ticket~=screen.ticket or screen.candidate or screen.unlink then return end
+  if sender==CFG.bank or sender==os.getComputerID() then return end
+  local m=msg.monitor
+  if m~=false then
+    if type(m)~='string' or not m:match('^[%w_:%-]+$') or #m>64 then return end
+    if m:match('^monitor_') then
+      if m==CFG.tableMonitor or m==CFG.inputMonitor then screen.notice='Public monitor'; return end
+      for n,link in ipairs(state.links) do
+        if n~=screen.target and link.id~=sender and link.monitor==m then screen.notice='Screen in use'; return end
+      end
+    end
+  end
+  screen.candidate={id=sender,monitor=m}
+  screen.notice='T'..screen.target..'  PC '..sender
+end
+local function endOffer()
+  rednet.broadcast({type='close_offer',ticket=screen.ticket},PROTO)
+  screen.ticket,screen.target,screen.candidate,screen.unlink=nil,nil,nil,nil
+end
+local function pairTouch(x,y)
+  local left,right,width=menuColumns()
+  if y==ih-1 then
+    if x>=right and x<right+width then
+      if screen.target then endOffer(); screen.notice='Choose a table'
+      else reset() end
+    elseif x>=left and x<left+width and screen.candidate then
+      local n,link=screen.target,screen.candidate
+      local old=PLAYER_COMPUTERS[n]
+      local previous=tableNumber(link.id)
+      if previous then state.links[previous]={} end
+      state.links[n]=link
+      useLinks()
+      save()
+      endOffer()
+      if old and old~=link.id then tellSeat(old) end
+      tellSeat(link.id)
+      screen.notice='Table '..n..' linked'
+    elseif x>=left and x<left+width and screen.target and PLAYER_COMPUTERS[screen.target] then
+      if screen.unlink then
+        local n=screen.target
+        local old=PLAYER_COMPUTERS[n]
+        state.links[n]={}
+        useLinks(); save(); endOffer(); tellSeat(old)
+        screen.notice='Table '..n..' cleared'
+      else
+        screen.unlink=true
+        screen.notice='Unlink Table '..screen.target..'?'
+      end
+    end
+  elseif not screen.candidate then
+    for n=1,SEATS do
+      local bx=(n%2==1) and left or right
+      if y==2+math.floor((n-1)/2) and x>=bx and x<bx+width then selectLink(n); break end
+    end
+  end
+end
+local function drawPair()
+  local left,right,width=menuColumns()
+  text(2,1,'LINK PLAYER SEATS',colors.yellow)
+  for n=1,SEATS do
+    local id=PLAYER_COMPUTERS[n]
+    D.button(inputCanvas,n%2==1 and left or right,2+math.floor((n-1)/2),width,
+      'T'..n..' '..(id or '--'),screen.target==n and colors.orange or id and colors.blue or colors.gray)
+  end
+  text(2,5,screen.notice,colors.white)
+  if screen.candidate then
+    text(2,6,screen.candidate.monitor or 'Computer screen',colors.lightBlue)
+    local old=tableNumber(screen.candidate.id)
+    if old and old~=screen.target then text(2,7,'Move from T'..old,colors.orange) end
+    D.button(inputCanvas,left,ih-1,width,'LINK',colors.green)
+  elseif screen.target then
+    text(2,6,screen.unlink and 'Remove link only' or 'Then confirm here',colors.lightGray)
+    if PLAYER_COMPUTERS[screen.target] then
+      D.button(inputCanvas,left,ih-1,width,screen.unlink and 'REMOVE' or 'UNLINK',colors.red)
+    end
+  end
+  D.button(inputCanvas,right,ih-1,width,screen.target and 'CANCEL' or 'DONE',colors.red)
+end
 local function drawInput()
   D.clear(inputCanvas,colors.black)
-  if g and (g.street~='Ende' or reveal) then
+  if screen.mode=='pair' then drawPair(); return end
+  if g and (g.street~='Ende' or busy()) then
     text(2,1,'TEXAS HOLD EM',colors.yellow)
     text(2,3,'GAME IN PROGRESS',colors.yellow)
     text(2,4,'Round: '..displayStreet(),colors.white)
@@ -235,7 +416,7 @@ local function drawInput()
     if autoStart then text(2,2,'Next hand: '..autoStart.remaining..'s',colors.yellow) end
     text(2,3,screen.notice,colors.lightGray)
     jokerButton()
-    text(2,ih>=16 and 7 or 4,'Players: '..#state.players..' / 4')
+    text(2,ih>=16 and 7 or 4,'Players: '..#state.players..' / 6')
     local cashRow,startRow=inputButtons()
     local left,right,width=menuColumns()
     D.button(inputCanvas,left,cashRow,width,width<11 and 'CASH' or 'CASH OUT',colors.blue)
@@ -281,7 +462,7 @@ local function drawInput()
   end
   if screen.mode=='pause' then
     text(2,3,'Select seat to toggle:',colors.yellow)
-    for n=1,4 do
+    for n=1,SEATS do
       local x,y,width=tableChoice(n)
       local person
       for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then person=p end end
@@ -293,13 +474,12 @@ local function drawInput()
   if screen.mode=='table' then
     text(2,3,'Choose a table:',colors.yellow)
     if screen.message then text(2,ih>=16 and 5 or 8,screen.message,colors.red) end
-    for n=1,4 do
+    for n=1,SEATS do
       local x,y,width=tableChoice(n)
-      D.button(inputCanvas,x,y,width,width<9 and ('T'..n) or ('Table '..n),occupied(n) and colors.gray or colors.green)
+      D.button(inputCanvas,x,y,width,width<9 and ('T'..n) or ('Table '..n),(occupied(n) or not PLAYER_COMPUTERS[n]) and colors.gray or colors.green)
     end
     jokerButton()
-    if ih>=16 then text(2,11,'Gray = occupied',colors.lightGray)
-    elseif not screen.message then text(2,8,'Gray = occupied',colors.lightGray) end
+    if not screen.message then text(2,ih>=16 and 15 or 8,'Gray = unavailable',colors.lightGray) end
     D.button(inputCanvas,iw-7,1,7,'BACK',colors.red)
     return
   end
@@ -331,12 +511,11 @@ local function tableButtons(m)
 end
 local function seatLabel(m,seat,stack,turn,flag,win)
   local stackText=string.format('%.0f',stack)
-  if seat==1 or seat==3 then
-    -- Place the label between the seat's cards and the community cards.
-    local width=tw-12
-    local x=math.floor((tw-width)/2)+1
-    local middleY=seat==3 and 11 or th-11
-    local rotation=seat==3 and 180 or 0
+  if seat~=3 and seat~=6 then
+    local width=math.floor(tw/2)-5
+    local x=(seat==1 or seat==5) and 4 or tw-width-2
+    local middleY=seat>=4 and 11 or th-11
+    local rotation=seat>=4 and 180 or 0
     local maxLength=math.floor((width*2+1)/4)
     local prefix=turn and '>' or ''
     local label=prefix..'TABLE '..seat..' $'..stackText
@@ -349,7 +528,7 @@ local function seatLabel(m,seat,stack,turn,flag,win)
     return
   end
   local x,y,w,h,rotation
-  if seat==2 then x,y,w,h,rotation=tw-5,4,3,th-6,270
+  if seat==3 then x,y,w,h,rotation=tw-5,4,3,th-6,270
   else x,y,w,h,rotation=4,4,3,th-6,90 end
   local pixelsAvailable=(rotation==90 or rotation==270) and h*3 or w*2
   local maxLength=math.floor((pixelsAvailable+1)/4)
@@ -387,7 +566,79 @@ local function tableBackground(m)
     end
   end
 end
+local function liveCount()
+  local count=0
+  if g then for _,p in ipairs(g.players) do if not p.folded then count=count+1 end end end
+  return count
+end
+local function drawFelt()
+  local time=now()
+  local turn=turnSeat()
+  if turn~=focus then
+    if turn then
+      previousTurn=focus or previousTurn
+      moveStart=time
+    elseif focus then
+      previousTurn=focus
+      if pointTimer and os.cancelTimer then os.cancelTimer(pointTimer) end
+      pointTimer=nil
+    end
+    focus=turn
+  end
+  if turn and not pointTimer then
+    pointTimer=os.startTimer(time-moveStart<450 and 0.05 or 0.12)
+  end
+  local setup=screen.mode=='pair'
+  local v={now=time,stage=displayStreet():upper(),board=visibleBoard(),pot=g and totalPot(),
+    blinds=CFG.smallBlind..'/'..CFG.bigBlind,joker=state.jokerEnabled,count=#state.players,
+    start=screen.mode=='idle' and not busy() and (not g or finished()),seats={},
+    remaining=autoStart and autoStart.remaining,turn=turn,previous=previousTurn,
+    move=math.min(1,(time-(moveStart or time))/430)}
+  local key=table.concat({state.seq,screen.mode,screen.target or 0,v.remaining or 0,
+    #v.board,deal and deal.step or 0,flip and flip.current or 0,show and 1 or 0,v.stage},'/')
+  v.key=key
+  for n=1,SEATS do v.seats[n]={disabled=not PLAYER_COMPUTERS[n]} end
+  for _,p in ipairs(state.players) do
+    local n=tableNumber(p.client)
+    if n then v.seats[n]={stack=p.stack,sit=p.sittingOut} end
+  end
+  if g then
+    local expose=(finished() or show) and liveCount()>1
+    for i,si in ipairs(g.seatMap) do
+      local n=tableNumber(state.players[si].client)
+      local r,p=v.seats[n],g.players[i]
+      r.playing=true; r.stack=visibleStack(p,i); r.bet=p.bet; r.total=p.total
+      r.dealer=i==g.button; r.sb=i==g.sbSeat; r.bb=i==g.bbSeat
+      r.folded=p.folded; r.allin=r.stack==0
+      if expose and not p.folded then r.cards=p.cards; r.turning=show~=nil end
+      if deal then
+        local first=(i-g.button-1)%#g.players+1
+        r.count=deal.step<=first and 0 or deal.step<=first+#g.players and 1 or 2
+        if n==deal.seat then v.deal=deal end
+      end
+      if finished() then
+        local win=0
+        for _,entry in ipairs(g.results) do if entry.player==i then win=win+entry.amount end end
+        r.win=win-p.total
+      end
+    end
+    if finished() then
+      local winners={}
+      for n,r in ipairs(v.seats) do if r.win and r.win>0 then winners[#winners+1]=n end end
+      v.result=#winners==1 and ('TABLE '..winners[1]..' WINS') or 'SPLIT POT'
+    end
+  end
+  if setup then
+    v.result=screen.target and ('LINK TABLE '..screen.target) or 'SELECT SEAT'
+    v.setup=true; v.turn=screen.target; v.previous=nil
+  end
+  if deal then v.dealing=true end
+  if flip then v.flip={index=flip.current,card=g.board[flip.current],u=flip.u or (flip.frame-1)/4} end
+  if show then v.show=show.u end
+  F.draw(felt,tableCanvas,v)
+end
 local function drawTable()
+  if felt then drawFelt(); return end
   local tableMon=tableCanvas
   tableBackground(tableMon)
   D.text(tableMon,2,1,'TEXAS '..displayStreet()..(state.jokerEnabled and ' JOKER' or ''),colors.yellow,colors.brown)
@@ -421,16 +672,17 @@ local function drawTable()
       local name=person and playerName(person) or p.name
       local seat=person and tableNumber(person.client)
       if wideTable and seat then
-        local cx=math.floor((tw-13)/2)+1
+        local cx=math.floor(tw*((seat==1 or seat==5) and 0.25 or 0.75))-6
         local sideY=math.floor((th-9)/2)+1
         local cardX,cardY,rotation
-        if seat==1 then cardX,cardY,rotation=cx,th-9,0
-        elseif seat==2 then cardX,cardY,rotation=tw-17,sideY,270
-        elseif seat==3 then cardX,cardY,rotation=cx,3,180
+        if seat==1 or seat==2 then cardX,cardY,rotation=cx,th-9,0
+        elseif seat==3 then cardX,cardY,rotation=tw-17,sideY,270
+        elseif seat==4 or seat==5 then cardX,cardY,rotation=cx,3,180
         else cardX,cardY,rotation=7,sideY,90 end
         for n=1,2 do
-          local dx=(seat==1 or seat==3) and (n-1)*7 or 0
-          local dy=(seat==2 or seat==4) and (n-1)*5 or 0
+          local side=seat==3 or seat==6
+          local dx=not side and (n-1)*7 or 0
+          local dy=side and (n-1)*5 or 0
           D.seatCard(tableMon,cardX+dx,cardY+dy,showCards and p.cards[n] or nil,rotation,p.folded)
         end
         local win=0
@@ -461,7 +713,7 @@ local function drawTable()
       end
     end
   else
-    D.text(tableMon,2,4,'Register 2 to 4 players',colors.white,colors.green)
+    D.text(tableMon,2,4,'Register 2 to 6 players',colors.white,colors.green)
     for i,p in ipairs(state.players) do
       local seat=tableNumber(p.client)
       if wideTable and seat then seatLabel(tableMon,seat,p.stack,false,p.sittingOut and ' SIT' or '',0)
@@ -472,7 +724,6 @@ local function drawTable()
   elseif screen.notice and screen.notice~='Insert disk' then D.text(tableMon,2,2,screen.notice,colors.lightGray,colors.green) end
   tableButtons(tableMon)
 end
-local PROTO='texas-poker-v1'
 local function playAction(action,callAmount)
   -- The speaker is attached to the right of the table computer and is optional.
   pcall(function()
@@ -496,11 +747,12 @@ local function sendViews()
     local seconds=pokerCooldown(p.account)
     local phase=seconds>0 and string.format('Cooldown %02d:%02d',math.floor(seconds/60),seconds%60)
       or (p.sittingOut and 'Sitting out' or (g and displayStreet() or 'Lobby'))
-    local payload={type='view',name=playerName(p),stack=p.stack,phase=phase,board=visibleBoard(),turn=false}
+    local n=tableNumber(p.client)
+    local payload={type='view',seat=n,monitor=n and state.links[n].monitor,name=playerName(p),stack=p.stack,phase=phase,board=visibleBoard(),turn=false}
     if g then
       for i,mapping in ipairs(g.seatMap) do if mapping==si then
-        local gp=g.players[i]; payload.cards=gp.cards; payload.stack=visibleStack(gp,i); payload.turn=not reveal and not flip and g.turn==i; payload.turnToken=tostring(state.seq)..':'..i; payload.bet=gp.bet; payload.call=math.max(0,g.current-gp.bet); payload.minRaise=g.current+g.minRaise; payload.current=g.current; payload.folded=gp.folded
-        if g.street=='Ende' and not reveal then payload.results=g.results end
+        local gp=g.players[i]; if not deal then payload.cards=gp.cards end; payload.stack=visibleStack(gp,i); payload.turn=not busy() and g.turn==i; payload.turnToken=tostring(state.seq)..':'..i; payload.bet=gp.bet; payload.call=math.max(0,g.current-gp.bet); payload.minRaise=g.current+g.minRaise; payload.current=g.current; payload.folded=gp.folded
+        if finished() then payload.results=g.results end
       end end
     end
     rednet.send(p.client,payload,PROTO)
@@ -525,7 +777,10 @@ local function redraw(sendPlayers,renderTable)
     if limitTimer then limitTimer=os.startTimer(1) end
     if autoStart then autoStart.timer=os.startTimer(1) end
     if reveal and reveal.timer and not flip then reveal.timer=os.startTimer(2) end
-    if flip then flip.timer=os.startTimer(0.15) end
+    if flip then flip.timer=os.startTimer(felt and 0.05 or 0.15) end
+    if deal then deal.timer=os.startTimer(0.05) end
+    if show then show.timer=os.startTimer(0.05) end
+    pointTimer=nil
     renderTable=true -- both newly attached buffers need a complete repaint
   end
   if sendPlayers then sendViews() end
@@ -540,12 +795,34 @@ local function settle()
     end
     state.buttonAccount=state.players[g.seatMap[g.button]].account
     state.buttonIndex=g.seatMap[g.button]
+    state.buttonSeat=tableNumber(state.players[state.buttonIndex].client)
     g.settled=true
   end
   state.game=g; save()
 end
+local function motion(ms)
+  return {start=now(),duration=ms,u=0,timer=os.startTimer(0.05)}
+end
+local function tick(a)
+  local u=math.max(a.u,math.min(1,(now()-a.start)/a.duration))
+  a.u=math.min(a.u+0.24,u)
+  if a.u>=1 then return true end
+  a.timer=os.startTimer(0.05)
+end
 local function beginFlip(before,after)
-  if after>before then flip={current=before+1,last=after,frame=1,timer=os.startTimer(0.15)} end
+  if after<=before then return end
+  flip=felt and motion(670) or {timer=os.startTimer(0.15)}
+  flip.current,flip.last,flip.frame=before+1,after,1
+end
+local function dealStep(step)
+  local n=#g.players
+  local i=(g.button+step-1)%n+1
+  deal=motion(330)
+  deal.step=step; deal.index=step<=n and 1 or 2
+  deal.seat=tableNumber(state.players[g.seatMap[i]].client)
+end
+local function beginShowdown()
+  if felt and g.street=='Ende' and liveCount()>1 then show=motion(870) end
 end
 local function beginReveal(before)
   if g.street~='Ende' or #g.board<=before then return end
@@ -553,20 +830,11 @@ local function beginReveal(before)
   if #steps>0 then reveal={steps=steps,index=1}; beginFlip(before,steps[1]) end
 end
 local function startHand()
-  if reveal or flip then reset('Dealing cards'); return end
+  if busy() then reset('Dealing cards'); return end
   if g and g.street~='Ende' then reset('Hand in progress'); return end
   local seats=active(); if #seats<2 then reset('Need 2 players with chips'); return end
-  if #seats>4 then reset('Maximum 4 players'); return end
-  local button=1
-  if state.buttonAccount then
-    local prev
-    for i,si in ipairs(seats) do if state.players[si].account==state.buttonAccount then prev=i end end
-    if prev then button=prev%#seats+1 else
-      -- Continue clockwise after the previous seat if that player busted.
-      local old=state.buttonIndex or 0
-      for i,si in ipairs(seats) do if si>old then button=i; break end end
-    end
-  end
+  if #seats>SEATS then reset('Maximum 6 players'); return end
+  local button=nextButton(seats)
   local ps={} for _,si in ipairs(seats) do ps[#ps+1]={name=playerName(state.players[si]),stack=state.players[si].stack} end
   for _,si in ipairs(seats) do
     local account=state.players[si].account
@@ -578,7 +846,10 @@ local function startHand()
     state.roundLimits[tostring(account)]={count=count,deadline=deadline}
   end
   g=E.new(ps,button,CFG.smallBlind,CFG.bigBlind,nil,state.jokerEnabled); g.seatMap=seats
-  settle(); beginReveal(0); reset(reveal and 'Dealing cards' or (g.street=='Ende' and 'Hand finished' or 'Hand started'))
+  settle()
+  previousTurn,focus=nil,nil
+  if felt then dealStep(1) else beginReveal(0) end
+  reset(busy() and 'Dealing cards' or (g.street=='Ende' and 'Hand finished' or 'Hand started'))
 end
 local function authenticate(pin)
   local ok,res=request('bal',screen.account,nil,pin,{})
@@ -606,7 +877,7 @@ local function authenticate(pin)
   else
     if screen.intent=='leave' then reset(iw<23 and 'Not registered' or 'Account not registered'); return end
     if g and g.street~='Ende' then reset('Register after hand'); return end
-    if #state.players>=4 then reset('Table is full'); return end
+    if #state.players>=SEATS then reset('Table is full'); return end
     screen.mode='table'; screen.value=''; screen.pin=pin; screen.balance=tonumber(res)
   end
 end
@@ -621,25 +892,26 @@ local function confirm()
   end
 end
 local function inputTouch(x,y)
-  if g and (g.street~='Ende' or reveal) then return end
+  if screen.mode=='pair' then pairTouch(x,y); return end
+  if g and (g.street~='Ende' or busy()) then return end
   if screen.mode=='idle' then
     local cashRow,startRow=inputButtons()
     local left,right,width=menuColumns()
     local isLeft=x>=left and x<left+width
     local isRight=x>=right and x<right+width
     if y==jokerRow(false) and x>=2 and x<=math.min(18,iw-1) then
-      if reveal or (g and g.street~='Ende') then reset('Change joker after hand')
+      if busy() or (g and g.street~='Ende') then reset('Change joker after hand')
       else state.jokerEnabled=not state.jokerEnabled; save(); reset(state.jokerEnabled and 'Joker enabled' or 'Joker disabled') end
       return
     end
     if y==startRow and isLeft then startHand(); return end
     if y==startRow and isRight then
-      if reveal or (g and g.street~='Ende') then reset('Wait until hand ends')
+      if busy() or (g and g.street~='Ende') then reset('Wait until hand ends')
       else screen={mode='reset_confirm',value='',intent='logout'} end
       return
     end
     if (y==cashRow or y==cashRow+1) and (isLeft or isRight) then
-      if reveal or (g and g.street~='Ende') then reset(y==cashRow and 'Cash out after hand' or 'Wait until hand ends'); return end
+      if busy() or (g and g.street~='Ende') then reset(y==cashRow and 'Cash out after hand' or 'Wait until hand ends'); return end
       if y==cashRow then screen={mode='leave_wait',value='',intent=isRight and 'parked' or 'leave'}
       elseif isLeft then screen={mode='pause',value=''}
       else screen={mode='reset_confirm',value=''} end
@@ -657,7 +929,7 @@ local function inputTouch(x,y)
       for _,p in ipairs(state.players) do assert(not seen[p.account],'Account already has saved balance'); seen[p.account]=true end
       local previous=state.players
       for _,p in ipairs(previous) do if p.stack>0 then state.parked[#state.parked+1]={account=p.account,stack=p.stack,seat=tableNumber(p.client)} end end
-      state.players={}; state.game=nil; g=nil; state.buttonAccount=nil; state.buttonIndex=nil
+      state.players={}; state.game=nil; g=nil; state.buttonAccount=nil; state.buttonIndex=nil; state.buttonSeat=nil
       save()
       for _,p in ipairs(previous) do notifyLeft(p) end
       reset('Seats free; chips saved')
@@ -675,7 +947,7 @@ local function inputTouch(x,y)
   end
   if screen.mode=='pause' then
     if y==1 and x>=iw-7 then reset('Cancelled'); return end
-    for n=1,4 do
+    for n=1,SEATS do
       local bx,by,width=tableChoice(n)
       if y==by and x>=bx and x<bx+width then
         for _,p in ipairs(state.players) do if p.client==PLAYER_COMPUTERS[n] then
@@ -701,10 +973,11 @@ local function inputTouch(x,y)
     if y==jokerRow(true) and x>=2 and x<=math.min(18,iw-1) then
       state.jokerEnabled=not state.jokerEnabled; save(); return
     end
-    for n=1,4 do
+    for n=1,SEATS do
       local bx,by,width=tableChoice(n)
       if y==by and x>=bx and x<bx+width then
-        if occupied(n) then screen.message='Table '..n..' is occupied'
+        if not PLAYER_COMPUTERS[n] then screen.message='Link Table '..n..' first'
+        elseif occupied(n) then screen.message='Table '..n..' is occupied'
         else screen.client=PLAYER_COMPUTERS[n]; screen.tableNumber=n; screen.mode='buyin'; screen.value=''; screen.message=nil end
         return
       end
@@ -716,6 +989,7 @@ local function run()
 math.randomseed((os.epoch and os.epoch('utc') or os.time()*1000)+os.getComputerID())
 syncAutoStart()
 limitTimer=os.startTimer(1)
+for _,link in ipairs(state.links) do if link.id then tellSeat(link.id) end end
 redraw(true)
 while true do
   local ev={adminGuard.pullEvent()}
@@ -724,7 +998,7 @@ while true do
     dirty=true
     local intent=screen.mode=='leave_wait' and screen.intent or nil
     local account=disk.getID(CFG.drive); disk.eject(CFG.drive)
-    if reveal or (g and g.street~='Ende') then reset('Wait until hand ends')
+    if busy() or (g and g.street~='Ende') then reset('Wait until hand ends')
     elseif account then screen={mode='pin',account=account,value='',intent=intent} else reset('Invalid bank disk') end
   elseif ev[1]=='monitor_touch' and ev[2]==CFG.inputMonitor then
     local oldSeq,oldMode,oldNotice=state.seq,screen.mode,screen.notice
@@ -732,17 +1006,25 @@ while true do
     renderTable=sendPlayers or oldMode~=screen.mode or oldNotice~=screen.notice
   elseif ev[1]=='monitor_touch' and ev[2]==CFG.tableMonitor then
     local x,y=ev[3],ev[4]
-    local startX,startWidth,startHeight,edge,startY,sideHeight=tableButtonGeometry()
-    local horizontal=(y<=startHeight or y>=th-startHeight+1) and x>=startX and x<startX+startWidth
-    local vertical=(x<=edge or x>=tw-edge+1) and y>=startY and y<startY+sideHeight
-    if (horizontal or vertical) and screen.mode=='idle' then
-      local oldSeq=state.seq
-      startHand(); dirty=true; sendPlayers=state.seq~=oldSeq
+    if screen.mode=='pair' and felt then
+      local n=F.seatAt(felt,x,y)
+      if n then selectLink(n); dirty=true end
+    elseif screen.mode=='idle' and not busy() and (not g or finished()) then
+      local startX,startWidth,startHeight,edge,startY,sideHeight=tableButtonGeometry()
+      local horizontal=(y<=startHeight or y>=th-startHeight+1) and x>=startX and x<startX+startWidth
+      local vertical=(x<=edge or x>=tw-edge+1) and y>=startY and y<startY+sideHeight
+      if (felt and F.startHit(felt,x,y)) or (not felt and (horizontal or vertical)) then
+        local oldSeq=state.seq
+        startHand(); dirty=true; sendPlayers=state.seq~=oldSeq
+      end
     end
   elseif ev[1]=='rednet_message' and ev[4]==PROTO and type(ev[3])=='table' then
     local sender,msg=ev[2],ev[3]
-    if msg.type=='hello' then sendPlayers=true end
-    if msg.type=='action' and g and g.turn and g.street~='Ende' and not flip and not reveal then
+    if msg.type=='hello' then
+      tellSeat(sender); sendPlayers=tableNumber(sender)~=nil
+      if screen.mode=='pair' then offer() end
+    elseif screen.mode=='pair' and msg.type=='link' then propose(sender,msg); dirty=true end
+    if msg.type=='action' and g and g.turn and g.street~='Ende' and not busy() then
       local seat=g.turn; local p=state.players[g.seatMap[seat]]
       if p.client==sender and msg.turnToken==tostring(state.seq)..':'..seat then
         local before=#g.board
@@ -753,27 +1035,48 @@ while true do
           settle()
           beginReveal(before)
           if not reveal and #g.board>before then beginFlip(before,#g.board) end
-          reset((reveal or flip) and 'Dealing cards' or (g.street=='Ende' and 'Hand finished' or 'Insert disk'))
+          if not busy() then beginShowdown() end
+          reset(busy() and 'Dealing cards' or (g.street=='Ende' and 'Hand finished' or 'Insert disk'))
           dirty=true; sendPlayers=true
         else rednet.send(sender,{type='error',message=err},PROTO) end
       end
     end
-  elseif ev[1]=='timer' and flip and ev[2]==flip.timer then
-    flip.frame=flip.frame+1
-    if flip.frame>5 then
-      if flip.current<flip.last then flip.current=flip.current+1; flip.frame=1
-      else flip=nil; if reveal then reveal.timer=os.startTimer(2) else reset('Insert disk') end end
+  elseif ev[1]=='timer' and pointTimer and ev[2]==pointTimer then
+    pointTimer=nil
+    dirty=turnSeat()~=nil
+  elseif ev[1]=='timer' and deal and ev[2]==deal.timer then
+    if tick(deal) then
+      if deal.step==#g.players*2 then
+        deal=nil; beginReveal(0); sendPlayers=true
+        if not reveal then reset('Insert disk') end
+      else dealStep(deal.step+1) end
     end
-    if flip then flip.timer=os.startTimer(0.15) end
-    dirty=true; sendPlayers=true
+    dirty=true
+  elseif ev[1]=='timer' and show and ev[2]==show.timer then
+    if tick(show) then show=nil; reset('Hand finished'); sendPlayers=true end
+    dirty=true
+  elseif ev[1]=='timer' and flip and ev[2]==flip.timer then
+    local done
+    if flip.u then done=tick(flip)
+    else
+      flip.frame=flip.frame+1; done=flip.frame>5
+      if not done then flip.timer=os.startTimer(0.15) end
+    end
+    if done then
+      if flip.current<flip.last then beginFlip(flip.current,flip.last)
+      else flip=nil; if reveal then reveal.timer=os.startTimer(2) else reset('Insert disk') end end
+      sendPlayers=true
+    end
+    dirty=true
   elseif ev[1]=='timer' and reveal and ev[2]==reveal.timer then
     local before=reveal.steps[reveal.index]
     reveal.index=reveal.index+1
-    if reveal.index>#reveal.steps then reveal=nil; reset('Hand finished')
+    if reveal.index>#reveal.steps then reveal=nil; beginShowdown(); reset('Hand finished')
     else beginFlip(before,reveal.steps[reveal.index]) end
     dirty=true; sendPlayers=true
   elseif ev[1]=='timer' and ev[2]==limitTimer then
     limitTimer=os.startTimer(1); dirty=true; sendPlayers=true
+    if screen.mode=='pair' then offer() end
   elseif ev[1]=='timer' and autoStart and ev[2]==autoStart.timer then
     autoStart.remaining=autoStart.remaining-1
     if autoStart.remaining<=0 then
@@ -787,15 +1090,6 @@ while true do
   if dirty then redraw(sendPlayers,renderTable) elseif sendPlayers then sendViews() end
 end
 end
--- Reserve the lime palette entry for a subdued felt seam, then restore it on exit.
-local oldPalette
-if tableMon.getPaletteColor and tableMon.setPaletteColor then
-  local ok,r,g,b=pcall(tableMon.getPaletteColor,colors.lime)
-  if ok and type(r)=='number' and type(g)=='number' and type(b)=='number' then
-    local changed=pcall(tableMon.setPaletteColor,colors.lime,0.27,0.55,0.27)
-    if changed then oldPalette={r,g,b} end
-  end
-end
 local ok,err=pcall(run)
-if oldPalette then pcall(tableMon.setPaletteColor,colors.lime,oldPalette[1],oldPalette[2],oldPalette[3]) end
+for key,rgb in pairs(savedPalette) do pcall(tableMon.setPaletteColor,key,rgb[1],rgb[2],rgb[3]) end
 if not ok then error(err,0) end

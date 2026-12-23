@@ -1,5 +1,5 @@
 -- Shared monitor drawing helpers. ComputerCraft font uses CP437 suit glyphs.
--- POKER_RELEASE=20261217-3
+-- POKER_RELEASE=8x6-1
 local D={}
 -- Render into memory and update only changed parts of each physical row.
 -- This avoids visibly clearing a monitor on every network or input event.
@@ -36,6 +36,10 @@ function D.buffer(target)
     local s=tostring(value); assert(#s==#fgText and #s==#bgText,'blit strings must have equal lengths')
     local start=cursorX; cursorX=cursorX+#s
     if cursorY<1 or cursorY>height or start>width then return end
+    if start==1 and #s==width then
+      lines[cursorY],foregrounds[cursorY],backgrounds[cursorY]=s,fgText,bgText
+      return
+    end
     if start<1 then local offset=2-start; s=s:sub(offset); fgText=fgText:sub(offset); bgText=bgText:sub(offset); start=1 end
     local length=width-start+1
     s=s:sub(1,length); fgText=fgText:sub(1,length); bgText=bgText:sub(1,length)
@@ -51,7 +55,9 @@ function D.buffer(target)
     sync()
     for y=1,height do
       local oldRow=old[y]; local first,last=1,width
-      if oldRow then
+      if oldRow and lines[y]==oldRow[1] and foregrounds[y]==oldRow[2] and backgrounds[y]==oldRow[3] then
+        last=0
+      elseif oldRow then
         while first<=width and lines[y]:sub(first,first)==oldRow[1]:sub(first,first) and foregrounds[y]:sub(first,first)==oldRow[2]:sub(first,first) and backgrounds[y]:sub(first,first)==oldRow[3]:sub(first,first) do first=first+1 end
         while last>=first and lines[y]:sub(last,last)==oldRow[1]:sub(last,last) and foregrounds[y]:sub(last,last)==oldRow[2]:sub(last,last) and backgrounds[y]:sub(last,last)==oldRow[3]:sub(last,last) do last=last-1 end
       end

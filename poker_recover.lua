@@ -1,5 +1,5 @@
 -- Nur nach manueller Pruefung der betreffenden Buchung auf dem Bankserver ausfuehren.
--- POKER_RELEASE=20261215-2
+-- POKER_RELEASE=8x6-1
 local function slot(n)
   local name='poker_state_'..n; if not fs.exists(name) then return nil end
   local f=assert(fs.open(name,'r')); local raw=f.readAll(); f.close()
@@ -20,7 +20,7 @@ local answer=read()
 if answer~='JA' and answer~='NEIN' then error('Abgebrochen; nichts geaendert.') end
 if answer=='JA' then
   if p.kind=='wit' then
-    assert(#state.players<4,'Tisch voll; manuelle Klaerung erforderlich')
+    assert(#state.players<6,'Tisch voll; manuelle Klaerung erforderlich')
     for _,v in ipairs(state.players) do assert(v.account~=p.account and v.client~=p.client,'Konto oder Computer bereits belegt') end
     for _,v in ipairs(state.parked or {}) do assert(v.account~=p.account,'Konto hat altes Guthaben; manuelle Klaerung erforderlich') end
     state.players[#state.players+1]={account=p.account,client=p.client,stack=p.amount,name=p.name or 'S'..p.account}

@@ -1,5 +1,5 @@
 -- Scrollable Texas Hold'em guide for one separate Advanced Monitor.
--- POKER_RELEASE=20261216-1
+-- POKER_RELEASE=8x6-1
 local requested=...
 local function isMonitor(name)
   if peripheral.hasType then return peripheral.hasType(name,'monitor') end
@@ -60,15 +60,15 @@ local function paragraph(s) wrap(s,colors.white) end
 local function build()
   document={}
   heading('WELCOME TO TEXAS HOLD EM')
-  paragraph('2 to 4 players compete for the pot. Everyone receives two private cards and shares up to five community cards.')
+  paragraph('2 to 6 players compete for the pot. Everyone receives two private cards and shares up to five community cards.')
   append('',nil,'cards_top')
   append('',nil,'cards_middle')
   append('',nil,'cards_bottom')
   paragraph('Tap DOWN to read more. Tap UP to go back.')
 
   heading('1  JOIN THE TABLE')
-  paragraph('At the login monitor, insert your bank disk and enter your PIN. Choose a free Table 1 to 4 and enter your buy-in.')
-  paragraph('Around the large table: Table 1 is at the bottom, 2 on the right, 3 at the top and 4 on the left.')
+  paragraph('At the login monitor, insert your bank disk and enter your PIN. Choose a free Table 1 to 6 and enter your buy-in.')
+  paragraph('From below the table, seats 1 and 2 are at the bottom, 3 on the right, 5 and 4 at the top and 6 on the left. The hand points at the next player. Use your own computer to act.')
   paragraph('Your buy-in is taken from your bank account and becomes your chips. The minimum buy-in is the big blind.')
   paragraph('Two or more active players are needed. A hand starts automatically after the countdown; START can begin it sooner.')
 

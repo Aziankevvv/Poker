@@ -1,16 +1,17 @@
 -- Aktualisiert Poker-Dateien ohne Spielstaende oder vorhandene Einstellungen zu loeschen.
 local ROOT='https://raw.githubusercontent.com/Aziankevvv/Poker/main/'
 local RELEASES={
-  ['poker_table.lua']='-- POKER_RELEASE=20261217-1',
-  ['poker_engine.lua']='-- POKER_RELEASE=20261215-3',
-  ['poker_draw.lua']='-- POKER_RELEASE=20261215-5',
-  ['poker_player.lua']='-- POKER_RELEASE=20261215-3',
+  ['poker_table.lua']='-- POKER_RELEASE=8x6-1',
+  ['poker_felt.lua']='-- POKER_RELEASE=8x6-1',
+  ['poker_engine.lua']='-- POKER_RELEASE=8x6-1',
+  ['poker_draw.lua']='-- POKER_RELEASE=8x6-1',
+  ['poker_player.lua']='-- POKER_RELEASE=8x6-1',
   ['poker_guard.lua']='-- POKER_RELEASE=20261215-1',
-  ['poker_recover.lua']='-- POKER_RELEASE=20261215-2',
-  ['poker_guide.lua']='-- POKER_RELEASE=20261216-1',
+  ['poker_recover.lua']='-- POKER_RELEASE=8x6-1',
+  ['poker_guide.lua']='-- POKER_RELEASE=8x6-1',
 }
 local modes={
-  ['1']={'poker_table.lua','poker_engine.lua','poker_draw.lua','poker_guard.lua','poker_recover.lua'},
+  ['1']={'poker_table.lua','poker_felt.lua','poker_engine.lua','poker_draw.lua','poker_guard.lua','poker_recover.lua'},
   ['2']={'poker_player.lua','poker_draw.lua','poker_guard.lua'},
   ['3']={'poker_guide.lua','poker_guard.lua'},
 }
@@ -112,4 +113,5 @@ for _,item in ipairs(incoming) do
 end
 print('Fertig. Einstellungen und Spielstaende bleiben erhalten.')
 print('Admin-Passwort: /poker_admin.txt auf diesem Computer anlegen.')
+if mode=='1' then print('Plaetze anlernen am leeren Tisch: poker_table setup') end
 print(mode=='1' and 'Start: poker_table' or (mode=='2' and 'Start: poker_player' or 'Start: poker_guide'))

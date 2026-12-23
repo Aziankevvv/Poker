@@ -1,5 +1,5 @@
 -- Texas Hold'em rules engine. Amounts are non-negative integer chips.
--- POKER_RELEASE=20261215-3
+-- POKER_RELEASE=8x6-1
 local M = {}
 local names = {'High Card','Pair','Two Pair','Three of a Kind','Straight','Flush','Full House','Four of a Kind','Straight Flush'}
 local function copy(t) local r={} for i,v in ipairs(t) do r[i]=v end return r end
@@ -128,7 +128,7 @@ local function advance(g)
   end
 end
 function M.new(players,button,sb,bb,fixedDeck,jokers)
-  assert(#players>=2 and #players<=4 and sb>=1 and bb>=sb and bb%1==0 and sb%1==0)
+  assert(#players>=2 and #players<=6 and sb>=1 and bb>=sb and bb%1==0 and sb%1==0)
   local g={players={},button=button,sb=sb,bb=bb,board={},deck=fixedDeck or deck(jokers),jokerEnabled=not not jokers,street='Preflop',current=bb,minRaise=bb}
   assert(button>=1 and button<=#players)
   for i,p in ipairs(players) do assert(p.stack>0 and p.stack%1==0); g.players[i]={name=p.name,stack=p.stack,cards={},bet=0,total=0,acted=false,actedAt=0,folded=false} end

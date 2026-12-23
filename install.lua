@@ -2,7 +2,7 @@
 -- Keine vorhandenen Dateien oder Spielstaende werden ueberschrieben.
 local ROOT = 'https://raw.githubusercontent.com/Aziankevvv/Poker/main/'
 local modes = {
-  ['1'] = {'poker_table.lua','poker_engine.lua','poker_draw.lua','poker_guard.lua','poker_recover.lua'},
+  ['1'] = {'poker_table.lua','poker_felt.lua','poker_engine.lua','poker_draw.lua','poker_guard.lua','poker_recover.lua'},
   ['2'] = {'poker_player.lua','poker_draw.lua','poker_guard.lua'},
   ['3'] = {'poker_guide.lua','poker_guard.lua'},
 }
@@ -39,14 +39,14 @@ end
 print('Installation abgeschlossen.')
 if mode=='1' then
   print('Auf diesem Computer /poker_admin.txt mit dem Admin-Passwort anlegen.')
-  print('Jetzt: edit poker_table.lua')
-  print('Bank-ID 6829 ist voreingestellt. ATM-Name und Peripherien anpassen.')
-  print('Danach: poker_table')
+  print('Bank 6829, Tisch top, Login monitor_236 und drive_80.')
+  print('Bei abweichender Verkabelung oder ATM: edit poker_table.lua')
+  print('Spielercomputer starten, dann: poker_table setup')
 elseif mode=='2' then
   print('Auf diesem Computer /poker_admin.txt mit dem Admin-Passwort anlegen.')
-  print('Jetzt: edit poker_player.lua')
-  print('SERVER_ID auf die ID des Tischcomputers setzen; Modem/Monitor anpassen.')
-  print('Danach: poker_player')
+  print('Voreinstellung: Hauptcomputer 6840, Modem automatisch.')
+  print('Spielerprogramm mit poker_player starten.')
+  print('Zum Anlernen am Hauptcomputer poker_table setup starten.')
 else
   print('Auf diesem Computer /poker_admin.txt mit dem Admin-Passwort anlegen.')
   print('Start: poker_guide')
